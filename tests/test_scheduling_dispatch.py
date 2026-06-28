@@ -50,6 +50,21 @@ class DispatchTests(unittest.TestCase):
         keys = sorted(j.idempotency_key for j in rt.job_store.all_jobs())
         self.assertEqual(keys, ["c1:1:0", "c1:1:1", "c1:1:2"])
 
+    def test_only_latest_stage_fires_when_multiple_stages_are_overdue(self) -> None:
+        rt = build_runtime()
+        cart = self._abandon(rt)
+
+        rt.advance_to(cart.abandoned_at + timedelta(hours=24))
+
+        self.assertEqual(len(rt.dispatcher.outbox), 1)
+        fired_job, _ = rt.dispatcher.outbox[0]
+        self.assertEqual(fired_job.stage, 2)
+        superseded = [
+            j for j in rt.job_store.all_jobs() if j.last_error == "superseded"
+        ]
+        self.assertEqual({j.stage for j in superseded}, {0, 1})
+        self.assertTrue(all(j.status is JobStatus.SKIPPED for j in superseded))
+
 
 if __name__ == "__main__":
     unittest.main()

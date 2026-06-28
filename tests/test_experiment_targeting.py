@@ -15,8 +15,7 @@ from cart_recovery.config import RecoveryConfig
 from cart_recovery.core.models import (
     CartItem,
     Channel,
-    ContactHandles,
-    Identity,
+    ContactInfo,
     IdentityKind,
 )
 from cart_recovery import Runtime
@@ -58,7 +57,9 @@ def _targeted_experiment() -> Experiment[str]:
 class TargetingIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.rt = build_runtime()
-        self.registry = ExperimentRegistry({"promo": _targeted_experiment()})
+        self.registry = ExperimentRegistry(
+            {"promo": _targeted_experiment()}, self.rt.users
+        )
         self.exp = self.registry.get("promo")
 
     def _make_cart(
@@ -69,11 +70,11 @@ class TargetingIntegrationTests(unittest.TestCase):
         country: str = "US",
         price: str = "180.00",
     ):
-        self.rt.carts.create_cart(
-            cart_id,
-            Identity(kind, f"ref-{cart_id}"),
-            ContactHandles(email="x@example.com", country=country),
+        user_id = f"ref-{cart_id}"
+        self.rt.users.ensure(
+            user_id, kind, ContactInfo(email="x@example.com", country=country)
         )
+        self.rt.carts.create_cart(cart_id, user_id)
         self.rt.carts.add_item(cart_id, CartItem("SKU", "Thing", 1, Decimal(price)))
         return self.rt.carts.get(cart_id)
 
@@ -153,14 +154,15 @@ class ConditionalTimingSchedulingTests(unittest.TestCase):
         )
 
     def _add_cart(self, rt, cart_id, *, kind, price):
-        rt.carts.create_cart(
-            cart_id,
-            Identity(kind, f"ref-{cart_id}"),
-            ContactHandles(email="x@example.com", first_name="Sam", locale="en-US"),
+        user_id = f"ref-{cart_id}"
+        rt.users.ensure(
+            user_id, kind,
+            ContactInfo(email="x@example.com", first_name="Sam", locale="en-US"),
         )
+        rt.carts.create_cart(cart_id, user_id)
         rt.carts.add_item(cart_id, CartItem("SKU", "Thing", 1, Decimal(price)))
         # A handle is reachability, not consent — grant it so the cart is eligible.
-        rt.guardrails.grant_consent(f"ref-{cart_id}", Channel.EMAIL)
+        rt.users.grant_consent(user_id, Channel.EMAIL)
 
     def test_high_value_known_cart_is_enrolled_in_a_cadence(self) -> None:
         rt = self._runtime()

@@ -6,6 +6,7 @@ from __future__ import annotations
 import unittest
 from datetime import timedelta
 
+from cart_recovery.support.experimentation import CONTENT
 from tests._support import add_known_cart, build_runtime
 
 
@@ -49,6 +50,8 @@ class ChannelThrottleTests(unittest.TestCase):
         rt.advance_to(anchor + timedelta(minutes=30))  # both due; budget allows one
 
         self.assertEqual(len(rt.dispatcher.outbox), 1)
+        content_records = [e for e in rt.exposures.records if e.experiment == CONTENT]
+        self.assertEqual(len(content_records), 1)
         rt.tick()  # next tick drains the deferred one
         self.assertEqual(len(rt.dispatcher.outbox), 2)
 

@@ -1,7 +1,7 @@
 """Notification channel seam (Strategy). Real adapters (SendGrid/Twilio/FCM) drop in here.
 
-The sends are mocked. `send()` takes the job's `idempotency_key` because a real provider
-dedupes on it — that's what makes the publish→mark-FIRED crash window effectively-once.
+The sends are mocked. `send()` takes the job's `idempotency_key`; the mock remembers
+successful keys so retries model the deduplication contract expected from a real adapter.
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import Optional, Protocol
 
-from cart_recovery.core.models import Channel, ContactHandles
+from cart_recovery.core.models import Channel, ContactInfo
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class NotificationChannel(Protocol):
 
     def send(
         self,
-        contact: ContactHandles,
+        contact: ContactInfo,
         message: RenderedMessage,
         idempotency_key: str,
     ) -> SendResult: ...
@@ -53,16 +53,22 @@ class _MockChannel:
 
     _channel: Channel
 
+    def __init__(self) -> None:
+        self._sent: dict[str, SendResult] = {}
+
     @property
     def channel(self) -> Channel:
         return self._channel
 
-    def _destination(self, contact: ContactHandles) -> Optional[str]:
+    def _destination(self, contact: ContactInfo) -> Optional[str]:
         return contact.handle_for(self._channel)
 
     def send(
-        self, contact: ContactHandles, message: RenderedMessage, idempotency_key: str
+        self, contact: ContactInfo, message: RenderedMessage, idempotency_key: str
     ) -> SendResult:
+        prior = self._sent.get(idempotency_key)
+        if prior is not None:
+            return prior
         destination = self._destination(contact)
         if destination is None:
             # Should never happen — the scheduler/dispatcher only route to reachable
@@ -80,7 +86,9 @@ class _MockChannel:
         )
         # The "publish" succeeds. provider_message_id echoes the idempotency key to
         # model provider-side dedupe.
-        return SendResult(ok=True, provider_message_id=f"mock:{idempotency_key}")
+        result = SendResult(ok=True, provider_message_id=f"mock:{idempotency_key}")
+        self._sent[idempotency_key] = result
+        return result
 
 
 class EmailChannel(_MockChannel):

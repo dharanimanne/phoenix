@@ -7,17 +7,20 @@ behind one Protocol: InMemoryJobStore (tests) and SqliteJobStore (survives a res
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import Optional, Protocol
 
 from cart_recovery.core.models import JobStatus, NotificationJob
+from cart_recovery.infrastructure._serialization import _iso, _parse
+from cart_recovery.infrastructure.due_heap import DueHeap
 
 
 class JobStore(Protocol):
     def add(self, job: NotificationJob) -> None: ...
     def add_many(self, jobs: list[NotificationJob]) -> int: ...
     def get(self, job_id: str) -> Optional[NotificationJob]: ...
-    def update(self, job: NotificationJob) -> None: ...
+    def update(self, job: NotificationJob) -> bool: ...
     def claim_due(
         self, now: datetime, lease: timedelta, limit: int = 100
     ) -> list[NotificationJob]: ...
@@ -38,12 +41,20 @@ class InMemoryJobStore:
         # UNIQUE(idempotency_key) constraint. A replayed abandonment event re-`add`s the
         # same key and is silently ignored, so no duplicate PENDING job is created.
         self._keys: set[str] = set()
+        # Due-time index over PENDING jobs so claim_due doesn't scan the whole table; the
+        # SqliteJobStore gets the same property from its (status, fire_at) index. Entries are
+        # lazily invalidated (re-checked against the live job on pop).
+        self._due: DueHeap = DueHeap()
+        # Authoritative fencing token per job, bumped on each claim. Kept off the job object
+        # so a stale worker's in-hand copy can't masquerade as current (see `update`).
+        self._lease_tokens: dict[str, int] = {}
 
     def add(self, job: NotificationJob) -> None:
         if job.idempotency_key in self._keys:
             return  # idempotent: this (cart, cycle, stage) trigger already exists
         self._keys.add(job.idempotency_key)
         self._jobs[job.job_id] = job
+        self._due.push(job.fire_at, job.job_id)
 
     def add_many(self, jobs: list[NotificationJob]) -> int:
         """Batch insert; returns how many were newly added (duplicates are ignored)."""
@@ -55,26 +66,59 @@ class InMemoryJobStore:
     def get(self, job_id: str) -> Optional[NotificationJob]:
         return self._jobs.get(job_id)
 
-    def update(self, job: NotificationJob) -> None:
+    def update(self, job: NotificationJob) -> bool:
+        # Fencing: reject a write whose lease token is older than the latest claim's — its
+        # holder lost the lease to a reclaim and must not clobber live state. A job that was
+        # never claimed (no token) writes freely. Returns whether the write was applied.
+        current = self._lease_tokens.get(job.job_id)
+        if (
+            job.lease_token is not None
+            and current is not None
+            and job.lease_token != current
+        ):
+            return False
         self._jobs[job.job_id] = job
+        # A retry/backoff leaves the job PENDING with a new fire_at — re-index it so it can
+        # be claimed again. Terminal transitions (FIRED/SKIPPED/CANCELLED/DEAD) don't index;
+        # any leftover heap entry is skipped on pop because the live status isn't PENDING.
+        if job.status is JobStatus.PENDING:
+            self._due.push(job.fire_at, job.job_id)
+        return True
+
+    def _claimable(self, job: Optional[NotificationJob], now: datetime) -> bool:
+        return (
+            job is not None
+            and job.status is JobStatus.PENDING
+            and job.fire_at <= now
+            and (job.lease_until is None or job.lease_until <= now)
+        )
 
     def claim_due(
         self, now: datetime, lease: timedelta, limit: int = 100
     ) -> list[NotificationJob]:
-        # Due = pending, fire_at reached, and not currently leased by anyone else.
-        # (In a SQL backend this is a single indexed UPDATE ... RETURNING with
-        # SKIP LOCKED; here we emulate the lease so the semantics are identical.)
-        claimable = [
-            j
-            for j in self._jobs.values()
-            if j.status is JobStatus.PENDING
-            and j.fire_at <= now
-            and (j.lease_until is None or j.lease_until <= now)
-        ]
-        claimable.sort(key=lambda j: j.fire_at)
-        claimed = claimable[:limit]
-        for j in claimed:
-            j.lease_until = now + lease
+        # Drain the due-time index (cheapest-first) instead of scanning all jobs, re-checking
+        # each candidate against the live job (lazy invalidation handles stale/duplicate
+        # entries). A production SQL backend would use an atomic claim with an ownership
+        # token; this in-process store only models the basic lease behavior for the exercise.
+        claimed: list[NotificationJob] = []
+        for due_at, job_id in self._due.drain_due(now):
+            if len(claimed) >= limit:
+                self._due.push(due_at, job_id)  # over budget — leave it for the next tick
+                break
+            job = self._jobs.get(job_id)
+            if not self._claimable(job, now):
+                continue  # stale tombstone, already leased, or no longer pending
+            token = self._lease_tokens.get(job_id, 0) + 1
+            self._lease_tokens[job_id] = token
+            job.lease_token = token
+            job.lease_until = now + lease
+            # Hand the worker a *snapshot*, not the live stored object. If we returned the
+            # live object, a later reclaim that bumps this same instance's lease_token would
+            # be visible to the original worker too, so its stale write would carry the new
+            # token and pass the fence in `update`. A copy freezes the token it claimed with.
+            claimed.append(replace(job))
+            # Resurface at lease expiry so a lapsed lease (dead worker) is reclaimable.
+            self._due.push(job.lease_until, job_id)
         return claimed
 
     def already_succeeded(self, idempotency_key: str) -> bool:
@@ -108,12 +152,6 @@ class InMemoryJobStore:
 # --------------------------------------------------------------------------- #
 # SQLite implementation (demonstrates durability / restart-survival)
 # --------------------------------------------------------------------------- #
-def _iso(dt: Optional[datetime]) -> Optional[str]:
-    return dt.isoformat() if dt else None
-
-
-def _parse(s: Optional[str]) -> Optional[datetime]:
-    return datetime.fromisoformat(s) if s else None
 
 
 class SqliteJobStore:
@@ -135,6 +173,7 @@ class SqliteJobStore:
                 status          TEXT NOT NULL,
                 attempts        INTEGER NOT NULL,
                 lease_until     TEXT,
+                lease_token     INTEGER,
                 last_error      TEXT
             )
             """
@@ -165,6 +204,7 @@ class SqliteJobStore:
             status=JobStatus(r["status"]),
             attempts=r["attempts"],
             lease_until=_parse(r["lease_until"]),
+            lease_token=r["lease_token"],
             last_error=r["last_error"],
         )
 
@@ -172,11 +212,11 @@ class SqliteJobStore:
         # OR IGNORE: a duplicate idempotency_key (replayed event) is a no-op, never an
         # overwrite — so an in-flight job's status/attempts are preserved.
         self._conn.execute(
-            "INSERT OR IGNORE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 job.job_id, job.cart_id, _iso(job.fire_at), job.stage, job.cycle,
                 job.idempotency_key, job.status.value, job.attempts,
-                _iso(job.lease_until), job.last_error,
+                _iso(job.lease_until), job.lease_token, job.last_error,
             ),
         )
         self._conn.commit()
@@ -188,12 +228,12 @@ class SqliteJobStore:
             return 0
         before = self._conn.total_changes
         self._conn.executemany(
-            "INSERT OR IGNORE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [
                 (
                     j.job_id, j.cart_id, _iso(j.fire_at), j.stage, j.cycle,
                     j.idempotency_key, j.status.value, j.attempts,
-                    _iso(j.lease_until), j.last_error,
+                    _iso(j.lease_until), j.lease_token, j.last_error,
                 )
                 for j in jobs
             ],
@@ -201,23 +241,30 @@ class SqliteJobStore:
         self._conn.commit()
         return self._conn.total_changes - before
 
-    def update(self, job: NotificationJob) -> None:
+    def update(self, job: NotificationJob) -> bool:
         # Mutate an existing row by its job_id (status/attempts/lease/backoff). Distinct
-        # from `add` so retries don't trip the UNIQUE(idempotency_key) constraint.
-        self._conn.execute(
-            """
+        # from `add` so retries don't trip the UNIQUE(idempotency_key) constraint. The
+        # `lease_token` column is deliberately NOT written here — it only changes on a claim,
+        # so it stays the fence. A write whose carried token no longer matches the stored one
+        # (its lease was reclaimed) matches zero rows and is rejected. Returns whether it
+        # applied.
+        params = [
+            job.cart_id, _iso(job.fire_at), job.stage, job.cycle,
+            job.idempotency_key, job.status.value, job.attempts,
+            _iso(job.lease_until), job.last_error, job.job_id,
+        ]
+        sql = """
             UPDATE notification_jobs
                SET cart_id = ?, fire_at = ?, stage = ?, cycle = ?, idempotency_key = ?,
                    status = ?, attempts = ?, lease_until = ?, last_error = ?
              WHERE job_id = ?
-            """,
-            (
-                job.cart_id, _iso(job.fire_at), job.stage, job.cycle,
-                job.idempotency_key, job.status.value, job.attempts,
-                _iso(job.lease_until), job.last_error, job.job_id,
-            ),
-        )
+        """
+        if job.lease_token is not None:
+            sql += " AND lease_token = ?"
+            params.append(job.lease_token)
+        cur = self._conn.execute(sql, params)
         self._conn.commit()
+        return cur.rowcount > 0
 
     def get(self, job_id: str) -> Optional[NotificationJob]:
         r = self._conn.execute(
@@ -245,11 +292,16 @@ class SqliteJobStore:
         jobs = [self._row_to_job(r) for r in rows]
         lease_until = _iso(now + lease)
         for j in jobs:
+            # Bump the fencing token on every claim so a previously-leased (now reclaimed)
+            # worker's stale token no longer matches — see `update`.
+            new_token = (j.lease_token or 0) + 1
             self._conn.execute(
-                "UPDATE notification_jobs SET lease_until = ? WHERE job_id = ?",
-                (lease_until, j.job_id),
+                "UPDATE notification_jobs SET lease_until = ?, lease_token = ? "
+                "WHERE job_id = ?",
+                (lease_until, new_token, j.job_id),
             )
             j.lease_until = now + lease
+            j.lease_token = new_token
         self._conn.commit()
         return jobs
 

@@ -13,10 +13,8 @@ from cart_recovery.core.models import (
     Cart,
     CartItem,
     CartStatus,
-    ContactHandles,
-    Identity,
-    IdentityKind,
 )
+from cart_recovery.pipeline.user_service import UserService
 from cart_recovery.infrastructure.cart_store import CartStore, InMemoryCartStore
 from cart_recovery.infrastructure.event_bus import EventBus
 from cart_recovery.core.events import CartActivityEvent, CartEventKind, CartPurchasedEvent
@@ -24,10 +22,17 @@ from cart_recovery.core.events import CartActivityEvent, CartEventKind, CartPurc
 
 class CartService:
     def __init__(
-        self, bus: EventBus, clock: Clock, store: Optional[CartStore] = None
+        self,
+        bus: EventBus,
+        clock: Clock,
+        users: UserService,
+        store: Optional[CartStore] = None,
     ) -> None:
         self._bus = bus
         self._clock = clock
+        # The cart references a stable `user_id`; the owning profile (contact/consent/
+        # frequency) lives in the UserService, not on the cart.
+        self._users = users
         # Authoritative cart state lives behind a store seam. The default in-memory store
         # holds live references (identical to the old dict); a SqliteCartStore makes the
         # state durable across a restart. Every mutation writes through.
@@ -38,10 +43,11 @@ class CartService:
         return self._store.get(cart_id)
 
     # ---- lifecycle ---- #
-    def create_cart(
-        self, cart_id: str, identity: Identity, contact: ContactHandles
-    ) -> Cart:
-        cart = Cart(cart_id=cart_id, identity=identity, contact=contact)
+    def create_cart(self, cart_id: str, user_id: str) -> Cart:
+        """Create a cart owned by an existing user (ensure the user first via
+        ``UserService.ensure``)."""
+        self._users.require(user_id)  # fail fast on an unknown owner
+        cart = Cart(cart_id=cart_id, user_id=user_id)
         self._store.upsert(cart)
         return cart
 
@@ -109,20 +115,6 @@ class CartService:
         cart.last_notified_at = now
         cart.last_notified_cycle = cart.cycle
         cart.notifications_sent_this_cycle += 1
-        cart.version += 1
-        self._store.upsert(cart)
-
-    # ---- identity resolution / stitching ---- #
-    def link_guest_to_user(
-        self, cart_id: str, user_id: str, contact: ContactHandles | None = None
-    ) -> None:
-        """Promote a guest cart to a known user on login. The experimentation subject
-        (``cart.subject_id``) is deliberately left unchanged so the shopper keeps their
-        arm. In production you'd also merge any pre-existing user cart."""
-        cart = self._require(cart_id)
-        cart.identity = Identity(IdentityKind.KNOWN, user_id)
-        if contact is not None:
-            cart.contact = contact
         cart.version += 1
         self._store.upsert(cart)
 

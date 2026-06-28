@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
 from decimal import Decimal
 from typing import Optional, Protocol
 
@@ -20,10 +19,14 @@ from cart_recovery.core.models import (
     Cart,
     CartItem,
     CartStatus,
-    ContactHandles,
-    Identity,
-    IdentityKind,
 )
+from cart_recovery.infrastructure._serialization import _iso, _parse
+
+
+class ConcurrencyError(Exception):
+    """A durable cart write lost an optimistic-concurrency (compare-and-swap) check: the
+    stored ``version`` no longer matches the one the writer based its update on, so another
+    writer raced ahead. The caller must re-read and retry rather than blindly overwrite."""
 
 
 class CartStore(Protocol):
@@ -48,27 +51,10 @@ class InMemoryCartStore:
         return list(self._carts.values())
 
 
-def _iso(dt: Optional[datetime]) -> Optional[str]:
-    return dt.isoformat() if dt else None
-
-
-def _parse(s: Optional[str]) -> Optional[datetime]:
-    return datetime.fromisoformat(s) if s else None
-
-
 def _cart_to_json(cart: Cart) -> str:
     return json.dumps(
         {
-            "identity": {"kind": cart.identity.kind.value, "ref": cart.identity.ref},
-            "contact": {
-                "email": cart.contact.email,
-                "phone": cart.contact.phone,
-                "push_token": cart.contact.push_token,
-                "first_name": cart.contact.first_name,
-                "locale": cart.contact.locale,
-                "country": cart.contact.country,
-                "currency": cart.contact.currency,
-            },
+            "user_id": cart.user_id,
             "items": [
                 {"sku": i.sku, "name": i.name, "quantity": i.quantity,
                  "unit_price": str(i.unit_price)}
@@ -79,7 +65,6 @@ def _cart_to_json(cart: Cart) -> str:
             "abandoned_at": _iso(cart.abandoned_at),
             "cycle": cart.cycle,
             "version": cart.version,
-            "subject_id": cart.subject_id,
             "last_notified_at": _iso(cart.last_notified_at),
             "last_notified_cycle": cart.last_notified_cycle,
             "notifications_sent_this_cycle": cart.notifications_sent_this_cycle,
@@ -91,8 +76,7 @@ def _cart_from_json(cart_id: str, blob: str) -> Cart:
     d = json.loads(blob)
     cart = Cart(
         cart_id=cart_id,
-        identity=Identity(IdentityKind(d["identity"]["kind"]), d["identity"]["ref"]),
-        contact=ContactHandles(**d["contact"]),
+        user_id=d["user_id"],
         items=[
             CartItem(i["sku"], i["name"], i["quantity"], Decimal(i["unit_price"]))
             for i in d["items"]
@@ -102,7 +86,6 @@ def _cart_from_json(cart_id: str, blob: str) -> Cart:
         abandoned_at=_parse(d["abandoned_at"]),
         cycle=d["cycle"],
         version=d["version"],
-        subject_id=d["subject_id"],
         last_notified_at=_parse(d["last_notified_at"]),
         last_notified_cycle=d["last_notified_cycle"],
         notifications_sent_this_cycle=d["notifications_sent_this_cycle"],
@@ -116,8 +99,11 @@ class SqliteCartStore:
     def __init__(self, path: str = "cart_recovery_carts.db") -> None:
         self._conn = sqlite3.connect(path)
         self._conn.row_factory = sqlite3.Row
+        # `version` is a first-class column (not just inside the JSON blob) so writes can do
+        # an atomic compare-and-swap on it — the optimistic-concurrency guard.
         self._conn.execute(
-            "CREATE TABLE IF NOT EXISTS carts (cart_id TEXT PRIMARY KEY, data TEXT NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS carts "
+            "(cart_id TEXT PRIMARY KEY, data TEXT NOT NULL, version INTEGER NOT NULL)"
         )
         self._conn.commit()
 
@@ -128,10 +114,33 @@ class SqliteCartStore:
         return _cart_from_json(cart_id, r["data"]) if r else None
 
     def upsert(self, cart: Cart) -> None:
-        self._conn.execute(
-            "INSERT OR REPLACE INTO carts VALUES (?, ?)",
-            (cart.cart_id, _cart_to_json(cart)),
+        """Persist with optimistic concurrency. Every ``CartService`` mutation bumps
+        ``cart.version`` exactly once, so the prior stored version must be ``version - 1``.
+        The conditional UPDATE is a compare-and-swap: if the row moved on under us (a
+        concurrent writer), it matches zero rows and we raise ``ConcurrencyError`` instead of
+        clobbering — replacing the old unconditional ``INSERT OR REPLACE``."""
+        new_version = cart.version
+        blob = _cart_to_json(cart)
+        cur = self._conn.execute(
+            "UPDATE carts SET data = ?, version = ? WHERE cart_id = ? AND version = ?",
+            (blob, new_version, cart.cart_id, new_version - 1),
         )
+        if cur.rowcount == 0:
+            # No row matched: either this is the first write (insert) or the stored version
+            # raced ahead of ours (conflict).
+            exists = self._conn.execute(
+                "SELECT 1 FROM carts WHERE cart_id = ?", (cart.cart_id,)
+            ).fetchone()
+            if exists is not None:
+                self._conn.rollback()
+                raise ConcurrencyError(
+                    f"stale write to cart {cart.cart_id!r}: expected version "
+                    f"{new_version - 1}, store moved on"
+                )
+            self._conn.execute(
+                "INSERT INTO carts (cart_id, data, version) VALUES (?, ?, ?)",
+                (cart.cart_id, blob, new_version),
+            )
         self._conn.commit()
 
     def all_carts(self) -> list[Cart]:

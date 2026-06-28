@@ -14,8 +14,8 @@ from __future__ import annotations
 from enum import Enum
 
 from cart_recovery.config import RecoveryConfig
-from cart_recovery.core.models import Cart, Channel
-from cart_recovery.support.suppression import Guardrails
+from cart_recovery.core.models import Cart, Channel, User
+from cart_recovery.core.ports import UserDirectory
 
 
 class Ineligibility(str, Enum):
@@ -23,32 +23,41 @@ class Ineligibility(str, Enum):
     UNREACHABLE = "unreachable"      # no contact handle on any channel
     NO_CONSENT = "no_consent"        # reachable, but no marketing consent
     JURISDICTION = "jurisdiction"    # outside an allowed region
+    OPTED_OUT = "opted_out"          # global marketing opt-out
 
 
 class EligibilityEngine:
-    def __init__(self, config: RecoveryConfig, guardrails: Guardrails) -> None:
+    def __init__(self, config: RecoveryConfig, users: UserDirectory) -> None:
         self._config = config
-        self._guardrails = guardrails
+        self._users = users
 
     def eligible_channels(self, cart: Cart) -> list[Channel]:
-        """Channels that are reachable AND consented AND jurisdiction-allowed, in order."""
-        if not self._jurisdiction_ok(cart):
+        """Channels that are reachable AND consented AND jurisdiction-allowed, in order.
+
+        Reachability and consent are both properties of the owning ``User``, looked up by
+        the cart's stable ``user_id``."""
+        user = self._users.get(cart.user_id)
+        if user is None or user.opted_out:
             return []
-        ref = cart.identity.ref
+        if not self._jurisdiction_ok(user):
+            return []
         return [
             c
-            for c in cart.contact.reachable_channels()
-            if self._guardrails.has_consent(ref, c)
+            for c in user.contact.reachable_channels()
+            if c in user.marketing_consent
         ]
 
     def reason(self, cart: Cart) -> Ineligibility:
         """Why ``eligible_channels`` is empty — call only when it is."""
-        if not self._jurisdiction_ok(cart):
+        user = self._users.get(cart.user_id)
+        if user is None or user.opted_out:
+            return Ineligibility.OPTED_OUT
+        if not self._jurisdiction_ok(user):
             return Ineligibility.JURISDICTION
-        if not cart.contact.reachable_channels():
+        if not user.contact.reachable_channels():
             return Ineligibility.UNREACHABLE
         return Ineligibility.NO_CONSENT
 
-    def _jurisdiction_ok(self, cart: Cart) -> bool:
+    def _jurisdiction_ok(self, user: User) -> bool:
         allowed = self._config.allowed_regions
-        return allowed is None or cart.contact.country in allowed
+        return allowed is None or user.contact.country in allowed

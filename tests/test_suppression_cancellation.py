@@ -73,7 +73,7 @@ class SuppressionTests(unittest.TestCase):
     def test_optout_suppresses(self) -> None:
         rt = build_runtime()
         anchor = self._abandon(rt).abandoned_at
-        rt.guardrails.opt_out("user-c1")
+        rt.users.opt_out("user-c1")
         rt.advance_to(anchor + timedelta(minutes=30))
 
         self.assertEqual(rt.dispatcher.outbox, [])

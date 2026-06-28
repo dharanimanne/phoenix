@@ -22,6 +22,15 @@ from cart_recovery.support.experimentation import (
 
 
 class FrameworkTests(unittest.TestCase):
+    def test_experiment_has_an_explicit_default_version(self) -> None:
+        experiment = Experiment(
+            "versioned",
+            DiversionUnit.IDENTITY,
+            (Arm("only", 100, "value"),),
+        )
+
+        self.assertEqual(experiment.version, "v1")
+
     def test_weights_must_sum_to_100(self) -> None:
         with self.assertRaises(ValueError):
             Experiment(

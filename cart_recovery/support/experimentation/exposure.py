@@ -1,11 +1,9 @@
-"""Append-only experiment **exposure log** — the per-assignment lineage that the rolled-up
+"""Append-only experiment decision log — lineage behind the aggregate metrics.
 ``MetricsCollector`` deliberately doesn't keep.
 
-Each record pins which arm a unit *actually* got at decision time. That makes experiments
-evaluable (join exposures to downstream outcomes by cart) and, crucially, reconstructable
-after the experiment's arms/weights/salt are retuned: re-deriving a historical assignment
-from the *live* config would silently give the wrong answer. In production this is an
-analytics sink (a Kafka topic / warehouse table); here it's in-memory like the other seams.
+Schedule-time records capture enrollment; trigger-time content records are appended only
+after a successful mock send and are keyed per stage. They are decision/delivery telemetry,
+not proof that a customer read a message. The companion keeps them in memory.
 """
 from __future__ import annotations
 
@@ -24,28 +22,27 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class Exposure:
     cart_id: str
-    identity_ref: str          # the IDENTITY diversion key (subject_id) — stable across carts
+    user_id: str               # the IDENTITY diversion key — stable across a shopper's carts
     experiment: str
     arm: str
     at: datetime
-    experiment_version: str = ""  # registry salt at decision time — pins the assignment
+    experiment_version: str = ""  # explicit experiment version at decision time
     cycle: int = 0                # abandonment cycle the assignment was made for
-    decision_point: str = ""      # where the arm bound: 'schedule' | 'trigger'
+    decision_point: str = ""      # 'schedule' or 'trigger:<stage>'
 
 
 @dataclass
 class ExposureLog:
     records: list[Exposure] = field(default_factory=list)
-    # Exposure unit = (subject, cycle, experiment, decision_point). The same subject
-    # re-resolving an experiment within a cycle (e.g. CONTENT at every reminder stage) is a
-    # single exposure, so the aggregate roll-up isn't inflated by re-derivation or retries.
-    _seen: set[tuple[str, int, str, str]] = field(default_factory=set)
+    # Exposure unit is cart-cycle specific. One shopper can own multiple carts whose cycle
+    # counters both start at one; using only the subject would incorrectly collapse them.
+    _seen: set[tuple[str, int, str, str, str]] = field(default_factory=set)
 
     def record(
         self,
         *,
         cart_id: str,
-        identity_ref: str,
+        user_id: str,
         experiment: str,
         arm: str,
         at: datetime,
@@ -55,23 +52,29 @@ class ExposureLog:
     ) -> bool:
         """Append the exposure, returning whether it was *new* (callers only roll up the
         aggregate counter on a genuinely new exposure)."""
-        unit = (identity_ref, cycle, experiment, decision_point)
+        unit = (cart_id, cycle, experiment, experiment_version, decision_point)
         if unit in self._seen:
             return False
         self._seen.add(unit)
         self.records.append(
             Exposure(
-                cart_id, identity_ref, experiment, arm, at,
+                cart_id, user_id, experiment, arm, at,
                 experiment_version, cycle, decision_point,
             )
         )
         return True
 
-    def latest_arm(self, subject: str, experiment: str) -> Optional[str]:
-        """The arm this subject was last assigned for ``experiment`` — the immutable
-        record used to attribute outcomes (vs. recomputing from live config)."""
+    def arm_for(
+        self, cart_id: str, cycle: int, experiment: str, decision_point: str
+    ) -> Optional[str]:
+        """The recorded arm for an exact cart-cycle decision."""
         for e in reversed(self.records):
-            if e.identity_ref == subject and e.experiment == experiment:
+            if (
+                e.cart_id == cart_id
+                and e.cycle == cycle
+                and e.experiment == experiment
+                and e.decision_point == decision_point
+            ):
                 return e.arm
         return None
 
@@ -99,17 +102,16 @@ def record_exposure(
 ) -> None:
     """Pin the decision-time arm to both the lineage log and the aggregate roll-up.
 
-    Shared by the scheduler (``decision_point='schedule'``) and the dispatcher
-    (``'trigger'``) so the exposure-keying contract — subject diversion key, cycle,
-    registry salt, and the new-exposure gate on the counter — lives in one place.
+    Used by the scheduler for schedule-time decisions. Trigger-time content decisions use
+    the same record shape after a successful mock send.
     """
     is_new = exposures.record(
         cart_id=cart.cart_id,
-        identity_ref=cart.subject_id,
+        user_id=cart.user_id,
         experiment=experiment,
         arm=arm.key,
         at=at,
-        experiment_version=experiments.salt,
+        experiment_version=experiments.get(experiment).version,
         cycle=cart.cycle,
         decision_point=decision_point,
     )

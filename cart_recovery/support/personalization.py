@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Optional
 
 from cart_recovery.infrastructure.channels import RenderedMessage
-from cart_recovery.core.models import Cart, Channel, cart_attributes
+from cart_recovery.core.models import Cart, Channel, User, cart_attributes
 from cart_recovery.support.targeting import EVERYONE, Audience, Operator, Rule
 
 _CURRENCY_SYMBOL = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹"}
@@ -114,13 +114,14 @@ class PersonalizationEngine:
     def render(
         self,
         cart: Cart,
+        user: User,
         channel: Channel,
         family: str,
         *,
         attempt: int = 1,
         cycle: int = 0,
     ) -> RenderedMessage:
-        ctx = dict(cart_attributes(cart))
+        ctx = dict(cart_attributes(cart, user))
         ctx["attempt"] = attempt
         ctx["cycle"] = cycle
         template = self._select(family, channel, ctx)
@@ -131,11 +132,11 @@ class PersonalizationEngine:
         more = f" and {more_count} more" if more_count else ""
 
         fields = {
-            "name": cart.contact.first_name or "there",
+            "name": user.contact.first_name or "there",
             "item_count": cart.item_count,
             "top_item": top_name,
             "more": more,
-            "total": _money(cart.total, cart.contact.currency),
+            "total": _money(cart.total, user.contact.currency),
             "discount_code": self._discount_code,
             "attempt": attempt,
         }

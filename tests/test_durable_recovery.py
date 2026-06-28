@@ -15,7 +15,7 @@ from datetime import timedelta
 
 from cart_recovery import RecoveryConfig, Runtime
 from cart_recovery.infrastructure.cart_store import SqliteCartStore
-from cart_recovery.infrastructure.guardrails_store import SqliteGuardrailsStore
+from cart_recovery.infrastructure.user_store import SqliteUserStore
 from cart_recovery.infrastructure.job_store import SqliteJobStore
 from tests._support import add_known_cart, single_variant_experiments
 
@@ -25,7 +25,7 @@ class DurableRecoveryTests(unittest.TestCase):
         d = tempfile.mkdtemp()
         self._jobs = os.path.join(d, "jobs.db")
         self._carts = os.path.join(d, "carts.db")
-        self._guard = os.path.join(d, "guard.db")
+        self._users = os.path.join(d, "users.db")
         self._open: list = []
 
     def tearDown(self) -> None:
@@ -34,17 +34,17 @@ class DurableRecoveryTests(unittest.TestCase):
 
     def _runtime(self) -> Runtime:
         config = RecoveryConfig(holdout_percent=0)
-        jobs, carts, guard = (
+        jobs, carts, users = (
             SqliteJobStore(self._jobs),
             SqliteCartStore(self._carts),
-            SqliteGuardrailsStore(self._guard),
+            SqliteUserStore(self._users),
         )
-        self._open += [jobs, carts, guard]
+        self._open += [jobs, carts, users]
         return Runtime(
             config=config,
             job_store=jobs,
             cart_store=carts,
-            guardrails_store=guard,
+            user_store=users,
             experiments=single_variant_experiments(config),
         )
 
@@ -69,13 +69,13 @@ class DurableRecoveryTests(unittest.TestCase):
 
         rt1 = self._runtime()
         cart = add_known_cart(rt1, "c1")
-        rt1.guardrails.revoke_consent(cart.identity.ref, Channel.EMAIL)
+        rt1.users.revoke_consent(cart.user_id, Channel.EMAIL)
         rt1.advance(timedelta(minutes=16))  # ineligible -> nothing scheduled
         self.assertEqual(rt1.job_store.pending_for_cart("c1"), [])
 
         # After restart the withdrawal is still in force (not silently re-enabled).
         rt2 = self._runtime()
-        self.assertFalse(rt2.guardrails.has_consent("user-c1", Channel.EMAIL))
+        self.assertFalse(rt2.users.has_consent("user-c1", Channel.EMAIL))
         self.assertEqual(rt2.eligibility.eligible_channels(rt2.carts.get("c1")), [])
 
 

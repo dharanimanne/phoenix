@@ -10,27 +10,31 @@ import unittest
 from decimal import Decimal
 
 from cart_recovery.core.models import (
-    Cart, CartItem, ContactHandles, Identity, IdentityKind, cart_attributes,
+    Cart, CartItem, ContactInfo, IdentityKind, User, cart_attributes,
 )
 from cart_recovery.core.models import Channel
 from cart_recovery.support.personalization import PersonalizationEngine, Template
 from cart_recovery.support.targeting import Audience, Operator, Rule
 
 
-def _cart(
+def _make(
     *,
     locale: str = "en-US",
     country: str = "US",
     price: str = "100.00",
     kind: IdentityKind = IdentityKind.KNOWN,
-) -> Cart:
-    cart = Cart(
-        "c1",
-        Identity(kind, "ref-c1"),
-        ContactHandles(email="x@example.com", first_name="Sam", locale=locale, country=country),
+) -> tuple[Cart, User]:
+    """A cart + its owning user (language/country/kind live on the user now)."""
+    user = User(
+        user_id="ref-c1",
+        kind=kind,
+        contact=ContactInfo(
+            email="x@example.com", first_name="Sam", locale=locale, country=country
+        ),
     )
+    cart = Cart("c1", "ref-c1")
     cart.items.append(CartItem("SKU", "Wool Coat", 1, Decimal(price)))
-    return cart
+    return cart, user
 
 
 def _engine(templates: list[Template]) -> PersonalizationEngine:
@@ -43,12 +47,14 @@ _DEFAULT = Template("control", Channel.EMAIL, "default", body="Hi {name}, your c
 class CartAttributesTests(unittest.TestCase):
     def test_country_comes_from_explicit_field_not_locale(self) -> None:
         # Region is a profile field; language still derives from the locale's first subtag.
-        attrs = cart_attributes(_cart(locale="zh-Hant-TW", country="TW"))
+        cart, user = _make(locale="zh-Hant-TW", country="TW")
+        attrs = cart_attributes(cart, user)
         self.assertEqual(attrs["country"], "TW")
         self.assertEqual(attrs["language"], "zh")
 
     def test_country_defaults_to_us(self) -> None:
-        self.assertEqual(cart_attributes(_cart())["country"], "US")
+        cart, user = _make()
+        self.assertEqual(cart_attributes(cart, user)["country"], "US")
 
 
 class TemplateSelectionTests(unittest.TestCase):
@@ -59,9 +65,9 @@ class TemplateSelectionTests(unittest.TestCase):
             when=Audience((Rule("attempt", Operator.GTE, 3),)),
         )
         engine = _engine([_DEFAULT, last_chance])
-        cart = _cart()
-        self.assertIn("awaits", engine.render(cart, Channel.EMAIL, "control", attempt=1).body)
-        self.assertIn("Last chance", engine.render(cart, Channel.EMAIL, "control", attempt=3).body)
+        cart, user = _make()
+        self.assertIn("awaits", engine.render(cart, user, Channel.EMAIL, "control", attempt=1).body)
+        self.assertIn("Last chance", engine.render(cart, user, Channel.EMAIL, "control", attempt=3).body)
 
     def test_selects_by_cart_value(self) -> None:
         vip = Template(
@@ -70,8 +76,10 @@ class TemplateSelectionTests(unittest.TestCase):
             when=Audience((Rule("cart_value", Operator.GTE, Decimal("300")),)),
         )
         engine = _engine([_DEFAULT, vip])
-        self.assertIn("extra", engine.render(_cart(price="410.00"), Channel.EMAIL, "control").body)
-        self.assertIn("awaits", engine.render(_cart(price="120.00"), Channel.EMAIL, "control").body)
+        hv_cart, hv_user = _make(price="410.00")
+        lv_cart, lv_user = _make(price="120.00")
+        self.assertIn("extra", engine.render(hv_cart, hv_user, Channel.EMAIL, "control").body)
+        self.assertIn("awaits", engine.render(lv_cart, lv_user, Channel.EMAIL, "control").body)
 
     def test_selects_by_country(self) -> None:
         gb = Template(
@@ -80,8 +88,10 @@ class TemplateSelectionTests(unittest.TestCase):
             when=Audience((Rule("country", Operator.EQ, "GB"),)),
         )
         engine = _engine([_DEFAULT, gb])
-        self.assertIn("basket", engine.render(_cart(country="GB"), Channel.EMAIL, "control").body)
-        self.assertIn("awaits", engine.render(_cart(country="US"), Channel.EMAIL, "control").body)
+        gb_cart, gb_user = _make(country="GB")
+        us_cart, us_user = _make(country="US")
+        self.assertIn("basket", engine.render(gb_cart, gb_user, Channel.EMAIL, "control").body)
+        self.assertIn("awaits", engine.render(us_cart, us_user, Channel.EMAIL, "control").body)
 
     def test_language_fallback_via_rule(self) -> None:
         es = Template(
@@ -90,13 +100,16 @@ class TemplateSelectionTests(unittest.TestCase):
             when=Audience((Rule("language", Operator.EQ, "es"),)),
         )
         engine = _engine([_DEFAULT, es])
-        self.assertIn("Hola", engine.render(_cart(locale="es-ES"), Channel.EMAIL, "control").body)
-        self.assertIn("awaits", engine.render(_cart(locale="fr-FR"), Channel.EMAIL, "control").body)
+        es_cart, es_user = _make(locale="es-ES")
+        fr_cart, fr_user = _make(locale="fr-FR")
+        self.assertIn("Hola", engine.render(es_cart, es_user, Channel.EMAIL, "control").body)
+        self.assertIn("awaits", engine.render(fr_cart, fr_user, Channel.EMAIL, "control").body)
 
     def test_falls_back_to_control_family(self) -> None:
         # 'discount' has no EMAIL template; resolver falls back to the control family.
         engine = _engine([_DEFAULT])
-        self.assertIn("awaits", engine.render(_cart(), Channel.EMAIL, "discount").body)
+        cart, user = _make()
+        self.assertIn("awaits", engine.render(cart, user, Channel.EMAIL, "discount").body)
 
     def test_tie_break_prefers_registration_order(self) -> None:
         first = Template(
@@ -108,18 +121,20 @@ class TemplateSelectionTests(unittest.TestCase):
             when=Audience((Rule("language", Operator.EQ, "en"),)),
         )
         engine = _engine([first, second, _DEFAULT])
-        self.assertIn("First wins", engine.render(_cart(), Channel.EMAIL, "control").body)
+        cart, user = _make()
+        self.assertIn("First wins", engine.render(cart, user, Channel.EMAIL, "control").body)
 
     def test_render_is_deterministic(self) -> None:
         engine = _engine([_DEFAULT])
-        cart = _cart()
-        a = engine.render(cart, Channel.EMAIL, "control")
-        b = engine.render(cart, Channel.EMAIL, "control")
+        cart, user = _make()
+        a = engine.render(cart, user, Channel.EMAIL, "control")
+        b = engine.render(cart, user, Channel.EMAIL, "control")
         self.assertEqual(a.body, b.body)
 
     def test_fields_are_substituted(self) -> None:
         engine = _engine([_DEFAULT])
-        body = engine.render(_cart(), Channel.EMAIL, "control").body
+        cart, user = _make()
+        body = engine.render(cart, user, Channel.EMAIL, "control").body
         self.assertIn("Sam", body)
         self.assertNotIn("{name}", body)
 

@@ -84,10 +84,9 @@ infrastructure:
 - `SuppressionEngine`, `ExperimentRegistry`, `PersonalizationEngine`, channels,
   guardrails, and metrics.
 
-In a production deployment, these module boundaries map to independently deployed
-services or workers. The in-memory bus becomes Kafka, SQS, Pulsar, or a similar durable
-broker. The job store becomes a time-indexed SQL table or equivalent scheduler. The
-mock channels become provider adapters such as SendGrid, Twilio, or FCM.
+These are logical boundaries, not a prescription to deploy every module independently.
+A production design would choose service boundaries from ownership, scaling, and failure
+isolation needs, and replace the in-memory bus, SQLite store, and mock channels.
 
 ## Main Lifecycle
 
@@ -133,10 +132,10 @@ time the runtime happened to tick.
 ### 3. Scheduling
 
 `NotificationScheduler` listens for `CartAbandonedEvent`. It assigns the cart to an
-experiment bucket, logs the assignment to the `ExposureLog` (and the aggregate per-arm
+experiment bucket, logs the decision to the `ExposureLog` (and the aggregate per-arm
 roll-up on `MetricsCollector`), records abandoned metrics, and then decides whether to
-create jobs. The content arm is resolved and its exposure logged later, at trigger time in
-the dispatcher.
+create jobs. The content arm is resolved per stage and logged only after the mock send
+succeeds. These records are decision telemetry, not evidence that a shopper read a message.
 
 It schedules nothing when:
 
@@ -176,24 +175,24 @@ later when the job fires.
 ### 4. Dispatch
 
 `NotificationDispatcher.run_due(now)` asks the job store to claim due jobs under a
-lease. This models the production pattern of claiming time-indexed rows with
-`SELECT ... FOR UPDATE SKIP LOCKED` or equivalent queue semantics.
+prototype lease. SQLite demonstrates persistence and basic lease expiry; a production
+multi-worker store also needs atomic ownership tokens or equivalent queue semantics.
 
 For each claimed job, the dispatcher:
 
 1. Calls `SuppressionEngine.evaluate`.
 2. Skips the job if it should no longer fire.
-3. Checks the idempotency key.
-4. Recomputes the stable experiment assignment.
-5. Picks the first reachable channel from the assigned channel preference order.
-6. Renders personalized content at trigger time.
-7. Calls the mock channel adapter.
-8. Marks the job `FIRED` only after the publish succeeds.
-9. Records notification, guardrail, outbox, and metrics state.
+3. Skips the job when a later stage in the same cycle is already due.
+4. Checks the idempotency key.
+5. Recomputes the stable experiment assignment.
+6. Picks the first eligible channel and renders personalized content.
+7. Re-reads cart and policy state immediately before publishing.
+8. Calls the idempotent mock channel adapter.
+9. Marks the job `FIRED` and records content telemetry only after success.
 
-The publish-before-commit order is intentional. If a real provider accepts an
-idempotency key, then a crash after publish but before marking the job fired can be
-retried without duplicate customer-visible delivery.
+The publish-before-commit order and mock deduplication demonstrate the intended adapter
+contract. A real integration additionally needs durable reconciliation for a crash after
+provider acceptance but before local state is committed.
 
 ### 5. Purchase And Recovery
 
@@ -256,10 +255,15 @@ It suppresses when:
 - the cart is already purchased or recovered;
 - the cart is no longer abandoned;
 - the cart is empty;
-- the identity opted out;
+- the user opted out;
 - the cart has hit its per-cycle message cap;
 - a cross-cycle cooldown is still active;
-- the identity has hit the per-day message cap.
+- the user has hit the per-day message cap;
+- the user has hit the rolling-window fatigue cap.
+
+The consent, opt-out, and frequency/fatigue facts all live on the stable `User` (keyed by
+`cart.user_id`), not on a mutable identity ref, so a guest→known promotion can't reset a cap
+or drop an opt-out.
 
 This makes cancellation state-based and robust. A pending job in the store does not
 mean a notification will be sent. It only means there is a future time at which the
@@ -269,10 +273,12 @@ system should re-evaluate whether a notification is still appropriate.
 
 `ExperimentRegistry` (over the generic experiment `framework` and `catalog`) provides
 stable deterministic assignment using SHA-256 bucketed into 0-99 ranges. The stable key
-is the cart identity reference:
+is `cart.user_id` — the id of the owning `User`:
 
-- known users use the user id;
-- guests use the device or session id.
+- a guest's `user_id` is their device/session id, pinned at cart creation;
+- it is preserved across a guest→known promotion (the `User`'s `kind` flips to KNOWN and
+  the resolved account id is recorded as `account_ref`), so stitching never re-buckets a
+  shopper.
 
 There are three dimensions:
 

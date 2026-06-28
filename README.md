@@ -9,10 +9,9 @@ and report success, which is the minimal way to verify a trigger *would* fire.
 For a comprehensive explanation of the project, see
 [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md).
 
-The module boundaries map 1:1 onto the services in the accompanying design document.
-The infrastructure seams (`Clock`, `EventBus`, `JobStore`, `NotificationChannel`) are
-interfaces whose in-memory implementations here are swapped for durable infrastructure
-in production — the logic does not change.
+The module boundaries separate responsibilities described in the accompanying design.
+The infrastructure seams (`Clock`, `EventBus`, `JobStore`, `NotificationChannel`) have
+in-memory or SQLite implementations suitable for exercising the behavior locally.
 
 ## Running
 
@@ -69,11 +68,18 @@ The key control-flow rules implemented in the dispatcher:
 * **Cancellation = a trigger-time state check.** The `SuppressionEngine` is the
   authority on whether a job should still fire (purchase race, re-abandonment, opt-out,
   caps). Proactively deleting future jobs on purchase is only an optimisation.
-* **Publish, then mark FIRED** — never the reverse. The job's idempotency key is handed
-  to the provider, so a retry after a crash between publish and commit is deduped:
-  at-least-once mechanics + idempotency = effectively-once delivery.
-* **Leasing** — `claim_due` leases a job so two workers can't run it at once (the
-  in-process analogue of `SELECT … FOR UPDATE SKIP LOCKED`).
+* **Reserve, publish, then mark FIRED** — never the reverse. The frequency slot is reserved
+  atomically *before* the send (released if it fails), so a shared cap can't be raced; once
+  the provider accepts, FIRED is terminal and post-send bookkeeping is best-effort, so an
+  interrupted write never re-delivers. The mock adapter deduplicates the job's idempotency
+  key; production still needs durable reconciliation around the provider-acceptance window.
+* **Leasing** — `claim_due` leases a job and stamps a monotonic fencing token, so a
+  stale-lease (zombie) worker's write is rejected. This is a single-process analogue; a
+  production multi-worker store needs the same token check on a distributed claim protocol.
+* **Optimistic concurrency** — the `SqliteCartStore` writes with a `version` compare-and-swap
+  (raising `ConcurrencyError` on a stale write), not a blind overwrite.
+* **Stale-stage collapse** — if several stages for one journey are overdue, earlier stages
+  are marked `superseded` and only the latest due reminder fires.
 
 ## Interface → production mapping
 
@@ -106,14 +112,14 @@ cart_recovery/
   config.py              tunables (threshold X, offsets, caps, lease, jitter)
   runtime.py             composition root + the tick() that drives time
   core/                  the data the system reasons about (no infra/pipeline deps)
-    models.py            Cart, CartItem, Identity, ContactHandles, NotificationJob, enums
+    models.py            Cart, CartItem, Identity, ContactInfo, NotificationJob, enums
     events.py            CartActivity / CartPurchased / CartAbandoned
   infrastructure/        the swappable seams (in-mem here, durable in prod)
     clock.py             Clock protocol + System/Fake
     event_bus.py         EventBus protocol + in-memory (the broker seam)
     job_store.py         JobStore protocol + InMemory + SQLite (the persistence seam)
     channels.py          NotificationChannel Strategy + mock Email/SMS/Push
-  pipeline/              the event-flow stages (each maps to a deployable service)
+  pipeline/              logical event-flow stages
     cart_service.py      source of truth; publishes events; optimistic versioning
     detector.py          debounced per-cart abandonment checks
     scheduler.py         dumb time-indexed trigger writer

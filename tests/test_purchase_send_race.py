@@ -24,12 +24,12 @@ class _PurchasingRenderer:
         self._cart_id = cart_id
         self._fired_once = False
 
-    def render(self, cart, channel, template_id, *, attempt, cycle):
+    def render(self, cart, user, channel, template_id, *, attempt, cycle):
         if not self._fired_once:
             self._fired_once = True
             self._carts.purchase(self._cart_id)  # the race: purchase lands before send
         return self._real.render(
-            cart, channel, template_id, attempt=attempt, cycle=cycle
+            cart, user, channel, template_id, attempt=attempt, cycle=cycle
         )
 
 

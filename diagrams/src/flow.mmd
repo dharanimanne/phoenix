@@ -1,14 +1,19 @@
-%% Flow diagram — eligibility-first scheduling and trigger-time dispatch decisions.
+%% Flow diagram — debounced detection, eligibility-first scheduling, trigger-time dispatch.
 %% Source of truth for diagrams/flow_diagram.png. Edit here, then run src/render.sh.
 flowchart TB
   classDef step fill:#d6e8fb,stroke:#4a90d9,color:#222;
   classDef decision fill:#fde6c4,stroke:#d9a441,color:#222;
   classDef stop fill:#f8d7da,stroke:#c25b66,color:#222;
   classDef done fill:#d7ead0,stroke:#6aa84f,color:#222;
+  classDef prod fill:#fce4ec,stroke:#c2557a,color:#222;
 
-  subgraph SCHED[Schedule path]
+  subgraph SCHED[Detect and schedule path]
     direction LR
-    A([Cart activity]):::done --> B["At last_activity + X<br/>revalidate current cart"]:::step
+    A([Cart activity]):::done --> A2["Conditional write to DynamoDB<br/>guard by event timestamp"]:::prod
+    A2 --> A3{"last_publish_time<br/>older than threshold?"}:::decision
+    A3 -- no --> A4["Debounce: skip enqueue<br/>(burst collapsed)"]:::stop
+    A3 -- yes --> A5["Enqueue to Pulsar<br/>~30-min delayed delivery"]:::prod
+    A5 --> B["On delivery: at last_activity + X<br/>revalidate current cart"]:::step
     B --> C{"Still idle with<br/>items and unpurchased?"}:::decision
     C -- no --> A
     C -- yes --> D["Mark ABANDONED<br/>increment cycle"]:::step
@@ -17,15 +22,18 @@ flowchart TB
     E -- yes --> G["Assign + log holdout"]:::step
     G --> H{"Holdout?"}:::decision
     H -- yes --> I["No notification<br/>control outcome only"]:::stop
-    H -- no --> J["Bind timing + jitter<br/>batch INSERT unique jobs"]:::step
+    H -- no --> J["Bind timing (last_updated_time) + jitter<br/>batch INSERT unique jobs"]:::step
   end
 
   subgraph DISPATCH[Trigger path]
     direction LR
-    K["Claim due job<br/>under lease"]:::step --> L{"Live suppression and<br/>successful-send check"}:::decision
+    K["Claim due job<br/>under lease"]:::step --> K2{"Consumed too early?<br/>cart updated since publish"}:::decision
+    K2 -- yes --> K3["Reschedule / re-enqueue<br/>release lease"]:::prod
+    K3 -.-> K
+    K2 -- no --> L{"Live cart-state suppression<br/>and successful-send check"}:::decision
     L -- no --> M["SKIP<br/>purchase / stale cycle / caps / opt-out"]:::stop
     L -- yes --> N["Resolve content + eligible channel<br/>render current cart"]:::step
-    N --> O{"Fresh version and policy<br/>still allow send?"}:::decision
+    N --> O{"Fresh version, state, and policy<br/>still allow send?"}:::decision
     O -- no --> M
     O -- yes --> P{"Channel tick budget<br/>available?"}:::decision
     P -- no --> Q["Release lease<br/>defer to next tick"]:::step

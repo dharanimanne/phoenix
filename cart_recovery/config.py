@@ -5,10 +5,24 @@ explicit, named assumption rather than a magic number buried in logic.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
+
+
+def _default_channel_costs() -> dict:
+    # Imported lazily to avoid a config -> models import at module load.
+    from cart_recovery.core.models import Channel
+
+    # Indicative per-send unit costs (a guardrail metric: spend grows with volume, so it's
+    # tracked and reported alongside the customer-experience guardrails). SMS is the
+    # expensive channel; push is effectively free.
+    return {
+        Channel.EMAIL: Decimal("0.0010"),
+        Channel.SMS: Decimal("0.0075"),
+        Channel.PUSH: Decimal("0.0001"),
+    }
 
 
 @dataclass(frozen=True)
@@ -54,7 +68,7 @@ class RecoveryConfig:
     # ------------------------------------------------------------------ #
     # Consent / jurisdiction (compliance-first eligibility)
     # ------------------------------------------------------------------ #
-    # Regions (ContactHandles.country values) we're permitted to market into. None means
+    # Regions (ContactInfo.country values) we're permitted to market into. None means
     # "no jurisdiction restriction"; an empty/limited set gates everyone outside it out of
     # the recovery program (and out of the experiment denominator).
     allowed_regions: Optional[frozenset[str]] = None
@@ -64,7 +78,13 @@ class RecoveryConfig:
     # ------------------------------------------------------------------ #
     cooldown_between_messages: timedelta = timedelta(hours=4)
     max_messages_per_cart_per_cycle: int = 3
-    max_messages_per_identity_per_day: int = 3
+    # Cross-cart caps on the *stable user* (not the mutable identity ref) — so a guest who
+    # is promoted to a known account can't slip past their own caps when the ref changes.
+    max_messages_per_user_per_day: int = 3
+    # Rolling-window fatigue cap: the real "stop hammering this person" control, independent
+    # of calendar-day boundaries. At most N sends to a user within the trailing window.
+    max_messages_per_user_per_window: int = 5
+    user_fatigue_window: timedelta = timedelta(days=7)
 
     # ------------------------------------------------------------------ #
     # Operational
@@ -92,3 +112,6 @@ class RecoveryConfig:
     # on later ticks (delayed, never dropped — consistent with the spike philosophy).
     # None = unbounded.
     max_sends_per_channel_per_tick: Optional[int] = None
+
+    # Per-send unit cost by channel — summed into the notification-cost guardrail metric.
+    channel_send_cost: dict = field(default_factory=_default_channel_costs)

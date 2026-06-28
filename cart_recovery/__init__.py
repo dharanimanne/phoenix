@@ -1,8 +1,8 @@
 """cart_recovery — runnable single-process core of an abandoned-cart recovery system.
 
 Detects abandonment and schedules personalised notification *triggers*; the send itself is
-mocked. Module boundaries map 1:1 onto deployable services, and the infrastructure seams
-(Clock, EventBus, JobStore, NotificationChannel) swap for durable infra in production.
+mocked. Module boundaries separate responsibilities and expose infrastructure seams for
+the in-memory and SQLite implementations used by the exercise.
 """
 
 import logging

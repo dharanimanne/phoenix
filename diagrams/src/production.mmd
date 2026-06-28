@@ -1,0 +1,52 @@
+%% Production topology — pre-detector debounce, delayed delivery, and durable per-service stores.
+%% Source of truth for diagrams/production_diagram.png. Edit here, then run src/render.sh.
+%% This diagram depicts the intended production infrastructure, not the single-process companion.
+flowchart TB
+  classDef source fill:#fde9c8,stroke:#d9a441,color:#222;
+  classDef svc fill:#d6e8fb,stroke:#4a90d9,color:#222;
+  classDef store fill:#ececec,stroke:#858585,color:#222;
+  classDef prod fill:#fce4ec,stroke:#c2557a,color:#222;
+  classDef sink fill:#d7ead0,stroke:#6aa84f,color:#222;
+
+  FE["Cart frontends + Checkout/OMS"]:::source
+
+  subgraph WRITE[Command + debounce]
+    CS["Cart Service"]:::svc
+    CPG[("Cart DB<br/>PostgreSQL")]:::store
+    DDB[("DynamoDB cart-state table<br/>last_publish_time / last_updated_time<br/>conditional writes by event ts · 48h TTL")]:::prod
+  end
+
+  GATE{"last_publish_time<br/>older than ~15 min?"}:::prod
+  PULSAR["Apache Pulsar<br/>abandonment-check topic<br/>~30-min delayed delivery"]:::prod
+
+  subgraph DETECT[Detect + schedule]
+    DET["Abandonment Detector<br/>revalidate vs last_updated_time"]:::svc
+    SCH["Notification Scheduler<br/>eligibility + holdout/timing"]:::svc
+    US["User Service"]:::svc
+    UPG[("User DB<br/>PostgreSQL<br/>consent · opt-out · frequency")]:::store
+    JS[("Job Store<br/>time-indexed triggers<br/>unique keys + leases")]:::store
+  end
+
+  subgraph FIRE[Dispatch]
+    DISP["Notification Dispatcher<br/>verify cart STATE + version<br/>reschedule if consumed too early"]:::svc
+    PROV["Email / SMS / Push providers<br/>idempotent + quota'd"]:::sink
+  end
+
+  FE -->|activity / purchase| CS
+  CS <--> CPG
+  CS -->|conditional write| DDB
+  DDB --> GATE
+  GATE -- no --> DROP["Debounce: no enqueue"]:::prod
+  GATE -- yes --> PULSAR
+  PULSAR -->|delayed check| DET
+  DET -->|read/write cart state| CPG
+  DET -->|CartAbandoned| SCH
+  SCH <-->|consent + caps| US
+  US <--> UPG
+  SCH -->|batch insert unique jobs| JS
+  JS -->|claim due under lease| DISP
+  DISP -->|fresh state + version| CPG
+  DISP -->|too early / not yet due| PULSAR
+  DISP <-->|suppression + eligibility| US
+  DISP -->|publish w/ idempotency key| PROV
+  DISP -->|FIRED / retry / DEAD| JS

@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from cart_recovery.core.models import Channel, JobStatus
 from cart_recovery.infrastructure.channels import PermanentDeliveryError, SendResult
+from cart_recovery.support.experimentation import CONTENT
 from tests._support import add_known_cart, build_runtime
 
 
@@ -62,6 +63,21 @@ class FailureIsolationTests(unittest.TestCase):
         dead = [j for j in rt.job_store.all_jobs() if j.status is JobStatus.DEAD]
         self.assertEqual(len(dead), 1)
         self.assertEqual(dead[0].attempts, 1)  # no pointless retries on a permanent error
+        # A permanent delivery failure is a hard bounce — captured synchronously.
+        self.assertEqual(rt.metrics.bounced, 1)
+        self.assertGreater(rt.metrics.bounce_rate, 0.0)
+
+    def test_failed_send_does_not_record_content_exposure(self) -> None:
+        rt = build_runtime()
+        rt.channels[Channel.EMAIL] = _RaisingChannel(
+            Channel.EMAIL, RuntimeError("outage")
+        )
+        cart = add_known_cart(rt, "c1")
+        rt.advance(timedelta(minutes=16))
+
+        rt.advance_to(cart.abandoned_at + timedelta(minutes=30))
+
+        self.assertFalse(any(e.experiment == CONTENT for e in rt.exposures.records))
 
     def test_dead_job_is_replayable(self) -> None:
         rt = build_runtime(max_attempts=2)

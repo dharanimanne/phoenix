@@ -12,8 +12,7 @@ from cart_recovery import RecoveryConfig, Runtime
 from cart_recovery.core.models import (
     CartItem,
     Channel,
-    ContactHandles,
-    Identity,
+    ContactInfo,
     IdentityKind,
 )
 from cart_recovery.support.experimentation import (
@@ -56,21 +55,23 @@ def build_runtime(holdout_percent: int = 0, offsets=None, **config_overrides) ->
     )
 
 
-def _grant_consent_for_handles(rt: Runtime, cart) -> None:
-    """Record marketing consent for every channel this cart is reachable on.
+def _grant_consent_for_handles(rt: Runtime, user_id: str) -> None:
+    """Record marketing consent for every channel this user is reachable on.
 
     A handle is reachability, not permission (see EligibilityEngine), so fixtures grant
     consent explicitly to mirror a shopper who opted in. Tests that exercise the
     no-consent path pass ``consent=False``.
     """
-    for channel in cart.contact.reachable_channels():
-        rt.guardrails.grant_consent(cart.identity.ref, channel)
+    user = rt.users.get(user_id)
+    for channel in user.contact.reachable_channels():
+        rt.users.grant_consent(user_id, channel)
 
 
 def add_known_cart(
     rt: Runtime,
     cart_id: str = "c1",
     *,
+    user_id: str | None = None,
     email: str | None = "user@example.com",
     first_name: str | None = "Sam",
     push_token: str | None = None,
@@ -81,25 +82,27 @@ def add_known_cart(
     price: str = "180.00",
     consent: bool = True,
 ):
-    rt.carts.create_cart(
-        cart_id,
-        Identity(IdentityKind.KNOWN, f"user-{cart_id}"),
-        ContactHandles(
+    user_id = user_id or f"user-{cart_id}"
+    rt.users.ensure(
+        user_id,
+        IdentityKind.KNOWN,
+        ContactInfo(
             email=email, first_name=first_name, push_token=push_token,
             phone=phone, country=country,
         ),
     )
+    rt.carts.create_cart(cart_id, user_id)
     rt.carts.add_item(cart_id, CartItem(sku, name, 1, Decimal(price)))
-    cart = rt.carts.get(cart_id)
     if consent:
-        _grant_consent_for_handles(rt, cart)
-    return cart
+        _grant_consent_for_handles(rt, user_id)
+    return rt.carts.get(cart_id)
 
 
 def add_guest_cart(
     rt: Runtime,
     cart_id: str = "g1",
     *,
+    user_id: str | None = None,
     email: str | None = None,
     push_token: str | None = None,
     phone: str | None = None,
@@ -109,16 +112,17 @@ def add_guest_cart(
     price: str = "90.00",
     consent: bool = True,
 ):
-    rt.carts.create_cart(
-        cart_id,
-        Identity(IdentityKind.GUEST, f"device-{cart_id}"),
-        ContactHandles(
+    user_id = user_id or f"device-{cart_id}"
+    rt.users.ensure(
+        user_id,
+        IdentityKind.GUEST,
+        ContactInfo(
             email=email, push_token=push_token, phone=phone,
             first_name=None, country=country,
         ),
     )
+    rt.carts.create_cart(cart_id, user_id)
     rt.carts.add_item(cart_id, CartItem(sku, name, 1, Decimal(price)))
-    cart = rt.carts.get(cart_id)
     if consent:
-        _grant_consent_for_handles(rt, cart)
-    return cart
+        _grant_consent_for_handles(rt, user_id)
+    return rt.carts.get(cart_id)

@@ -57,6 +57,7 @@ class Experiment(Generic[T]):
     unit: DiversionUnit
     arms: tuple[Arm[T], ...]
     audience: Audience = EVERYONE  # universal by default
+    version: str = "v1"  # immutable label for decision lineage
 
     def eligible(self, attrs: Mapping[str, Any]) -> bool:
         """Whether a cart with these attributes is in this experiment's population."""

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Optional, TypeVar
 
 from cart_recovery.core.models import Cart, cart_attributes
+from cart_recovery.core.ports import UserDirectory
 from cart_recovery.support.experimentation.framework import (
     Arm,
     DiversionUnit,
@@ -23,6 +24,9 @@ T = TypeVar("T")
 @dataclass
 class ExperimentRegistry:
     experiments: dict[str, Experiment[Any]]
+    # Resolves a cart's owning user — needed for audience attributes (identity_kind,
+    # language, country) that now live on the User, not the cart.
+    users: UserDirectory
     salt: str = "exp-v1"
 
     def get(self, name: str) -> Experiment[Any]:
@@ -58,11 +62,12 @@ class ExperimentRegistry:
 
     def _unit_key(self, unit: DiversionUnit, cart: Cart) -> str:
         if unit is DiversionUnit.IDENTITY:
-            # The stable experimentation subject, NOT the live identity ref — so a
-            # guest -> known promotion can't re-bucket the shopper mid-experiment.
-            return cart.subject_id
+            # The stable user key, NOT a mutable identity ref — so a guest -> known
+            # promotion can't re-bucket the shopper mid-experiment.
+            return cart.user_id
         return cart.cart_id
 
     def _attributes(self, cart: Cart) -> dict[str, Any]:
-        """Targetable attributes pulled off a cart, via the shared domain projection."""
-        return cart_attributes(cart)
+        """Targetable attributes pulled off a cart + its owning user, via the shared
+        domain projection."""
+        return cart_attributes(cart, self.users.require(cart.user_id))

@@ -7,7 +7,7 @@ frontend); `Cart.version` guards the purchase-time race and `cycle` tracks re-ab
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Any, Optional
@@ -39,21 +39,13 @@ class IdentityKind(str, Enum):
     GUEST = "guest"               # anonymous device/session
 
 
-@dataclass
-class Identity:
-    """Who the cart belongs to. For guests, `ref` is a device/session id."""
-    kind: IdentityKind
-    ref: str
-
-    @property
-    def is_guest(self) -> bool:
-        return self.kind is IdentityKind.GUEST
-
-
-@dataclass
-class ContactHandles:
-    """The handles a cart's owner can be reached on. "Contactable" is first-class: the
-    scheduler only schedules, and the dispatcher only fires, on channels with a handle."""
+@dataclass(frozen=True)
+class ContactInfo:
+    """A user's contact and profile data: the channel handles they can be reached on plus
+    the locale/region/currency/name used to personalise and route. "Contactable" is
+    first-class — the scheduler only schedules, and the dispatcher only fires, on channels
+    with a handle. A frozen value object owned by the `User` (a stable, cross-cart profile)
+    and replaced wholesale, never mutated in place; not duplicated per cart."""
     email: Optional[str] = None
     phone: Optional[str] = None
     push_token: Optional[str] = None
@@ -82,6 +74,37 @@ class ContactHandles:
 
 
 @dataclass
+class User:
+    """The shopper — the stable, cross-cart owner of contact handles, consent, and
+    delivery history.
+
+    Keyed by a stable ``user_id`` pinned at creation (for a guest, the device/session ref).
+    It is deliberately NOT changed when a guest is promoted to a known account — instead
+    ``kind`` flips to KNOWN and ``account_ref`` records the resolved account — so experiment
+    bucketing AND consent/frequency state survive identity stitching. This is what closes
+    the gap where a promotion used to reset a shopper's caps and drop their opt-out.
+    """
+    user_id: str
+    kind: IdentityKind
+    contact: ContactInfo
+    account_ref: Optional[str] = None     # known-account id captured at promotion (audit)
+    # Affirmative marketing consent, per channel. A contact *handle* is reachability, NOT
+    # permission — only a recorded grant here makes a channel sendable.
+    opted_out: bool = False
+    marketing_consent: set[Channel] = field(default_factory=set)
+    # Cross-cart delivery history — keyed on the stable user, so a guest -> known promotion
+    # can't reset it. ``daily_sends`` powers the per-day cap; ``send_log`` the rolling
+    # fatigue window; ``last_notified_at`` the most-recent contact.
+    daily_sends: dict[date, int] = field(default_factory=dict)
+    send_log: list[datetime] = field(default_factory=list)
+    last_notified_at: Optional[datetime] = None
+
+    @property
+    def is_guest(self) -> bool:
+        return self.kind is IdentityKind.GUEST
+
+
+@dataclass
 class CartItem:
     sku: str
     name: str
@@ -96,8 +119,10 @@ class CartItem:
 @dataclass
 class Cart:
     cart_id: str
-    identity: Identity
-    contact: ContactHandles
+    # Reference to the owning `User` (the stable diversion key for IDENTITY experiments and
+    # the owner of contact/consent/frequency). Pinned at creation and preserved across a
+    # guest -> known promotion, so identity stitching never re-buckets the shopper.
+    user_id: str
     items: list[CartItem] = field(default_factory=list)
     status: CartStatus = CartStatus.ACTIVE
     last_activity_at: Optional[datetime] = None
@@ -109,22 +134,11 @@ class Cart:
     # Optimistic-concurrency token, bumped on every mutation (purchase-race detection).
     version: int = 0
 
-    # Canonical experimentation subject — the diversion key for IDENTITY experiments.
-    # Pinned once (to the initial identity ref) and deliberately NOT changed when a guest
-    # cart is promoted to a known user, so identity stitching never re-buckets the shopper
-    # between holdout and treatment. Defaults to the identity ref in __post_init__.
-    subject_id: str = ""
-
-    # Cool-down / frequency-cap bookkeeping; persists across cycles on purpose.
+    # Per-cart/per-cycle cadence bookkeeping (distinct from the User's cross-cart fatigue
+    # history); persists across cycles on purpose.
     last_notified_at: Optional[datetime] = None
     last_notified_cycle: int = 0
     notifications_sent_this_cycle: int = 0
-
-    def __post_init__(self) -> None:
-        # Seed the experimentation subject from the cart's first identity. Stays fixed
-        # thereafter (see `subject_id`), even across guest -> known promotion.
-        if not self.subject_id:
-            self.subject_id = self.identity.ref
 
     # --- derived helpers (used by personalization / suppression) --- #
     @property
@@ -147,18 +161,20 @@ class Cart:
         return self.item_count > 0
 
 
-def cart_attributes(cart: Cart) -> dict[str, Any]:
-    """Project a cart onto the attributes that targeting/personalization rules match on.
+def cart_attributes(cart: Cart, user: User) -> dict[str, Any]:
+    """Project a cart + its owning user onto the attributes targeting/personalization
+    rules match on.
 
     The single source of truth for "language = locale primary subtag" and "country = the
     explicit profile region", shared by the experiment registry and the personalization
-    resolver. Language is the locale's first subtag (unambiguously positional); region is a
-    dedicated field (see `ContactHandles.country`), not parsed out of the locale.
+    resolver. Language/country/identity-kind come from the User (the profile owner); value
+    comes from the cart. Language is the locale's first subtag (unambiguously positional);
+    region is a dedicated field (see `ContactInfo.country`), not parsed out of the locale.
     """
     return {
-        "language": cart.contact.locale.split("-")[0].lower(),     # 'en-US' -> 'en'
-        "country": cart.contact.country,                           # explicit, e.g. 'US'
-        "identity_kind": cart.identity.kind.value,                 # 'known' | 'guest'
+        "language": user.contact.locale.split("-")[0].lower(),     # 'en-US' -> 'en'
+        "country": user.contact.country,                           # explicit, e.g. 'US'
+        "identity_kind": user.kind.value,                          # 'known' | 'guest'
         "cart_value": cart.total,                                  # Decimal
     }
 
@@ -175,4 +191,8 @@ class NotificationJob:
     status: JobStatus = JobStatus.PENDING
     attempts: int = 0
     lease_until: Optional[datetime] = None
+    # Monotonic fencing token, bumped each time the job is claimed. A worker carries the
+    # token it claimed with; a write whose token is older than the stored one (its lease was
+    # reclaimed by another worker) is rejected, so a stale worker can't clobber live state.
+    lease_token: Optional[int] = None
     last_error: Optional[str] = None

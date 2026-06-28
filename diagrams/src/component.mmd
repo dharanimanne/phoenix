@@ -6,6 +6,7 @@ flowchart TB
   classDef infra fill:#ececec,stroke:#858585,color:#222;
   classDef policy fill:#e8def8,stroke:#7b61a8,color:#222;
   classDef sink fill:#d7ead0,stroke:#6aa84f,color:#222;
+  classDef prod fill:#fce4ec,stroke:#c2557a,color:#222;
 
   subgraph SRC[External sources]
     FE["Cart frontends<br/>web / mobile"]:::source
@@ -15,19 +16,21 @@ flowchart TB
 
   subgraph CORE[Recovery event flow]
     CS["Cart Service<br/>sole command path"]:::svc
-    CSTORE["Cart Store<br/>durable state"]:::infra
+    CSTORE["Cart Store<br/>durable state (Postgres)"]:::infra
+    DDB["Cart-state debounce store<br/>DynamoDB: last_publish_time /<br/>last_updated_time, cond. writes, 48h TTL"]:::prod
+    PULSAR["Delayed queue<br/>Apache Pulsar: ~30-min delivery"]:::prod
     BUS["Event backbone<br/>durable + keyed"]:::infra
     DET["Abandonment Detector<br/>live-state revalidation"]:::svc
     SCH["Notification Scheduler<br/>eligibility + timing"]:::svc
     JS["Job Store<br/>unique keys + leases"]:::infra
-    DISP["Notification Dispatcher<br/>revalidate + publish"]:::svc
+    DISP["Notification Dispatcher<br/>revalidate + publish + reschedule"]:::svc
     PROV["Email / SMS / Push<br/>providers"]:::sink
   end
 
   subgraph DEC[Decision-time services and state]
     ELIG["Eligibility Engine<br/>reachability + consent + region"]:::policy
     SUP["Suppression Engine<br/>purchase + cycle + caps"]:::policy
-    GSTORE["Guardrails Store<br/>consent + opt-out + frequency"]:::infra
+    USTORE["User Store<br/>consent + opt-out + frequency<br/>user-keyed (Postgres)"]:::infra
     EXP["Experiment Registry<br/>stable subject + versions"]:::policy
     EXPO["Exposure / Outcome Log<br/>attribution lineage"]:::infra
     PERS["Personalization<br/>versioned templates"]:::policy
@@ -36,8 +39,11 @@ flowchart TB
 
   FE -->|activity| CS
   OMS -->|purchase| CS
-  IDP -.->|identity + consent updates| GSTORE
+  IDP -.->|identity + consent updates| USTORE
   CS <-->|read / persist| CSTORE
+  CS -->|conditional write by event ts| DDB
+  DDB -->|enqueue only if last_publish_time stale| PULSAR
+  PULSAR -->|delayed abandonment check| DET
   CS -->|CartActivity / CartPurchased| BUS
   BUS -->|cart events| DET
   DET -->|mark ABANDONED| CS
@@ -50,7 +56,8 @@ flowchart TB
   JS -->|claim due under lease| DISP
   BUS -.->|purchase cancellation| JS
 
-  DISP -.->|fresh cart + version| CSTORE
+  DISP -.->|fresh cart + version + state| CSTORE
+  DISP -.->|consumed too early? reschedule| PULSAR
   DISP -.->|should fire?| SUP
   DISP -.->|eligible channel now?| ELIG
   DISP -.->|content arm| EXP
@@ -58,8 +65,8 @@ flowchart TB
   DISP -->|publish with idempotency key| PROV
   DISP -->|FIRED / retry / DEAD| JS
 
-  ELIG <-->|consent + region policy| GSTORE
-  SUP <-->|opt-out + frequency| GSTORE
+  ELIG <-->|consent + region policy| USTORE
+  SUP <-->|opt-out + frequency| USTORE
   EXP -->|versioned exposure| EXPO
   BUS -.->|purchase outcome| EXPO
   SCH -.->|enrollment + scheduling| MET

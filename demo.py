@@ -13,7 +13,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from cart_recovery import RecoveryConfig, Runtime
-from cart_recovery.core.models import CartItem, Channel, ContactHandles, Identity, IdentityKind
+from cart_recovery.core.models import CartItem, Channel, ContactInfo, IdentityKind
 from cart_recovery.support.experimentation import (
     CONTENT,
     HOLDOUT,
@@ -61,33 +61,33 @@ def main() -> None:
     threshold_min = int(config.abandonment_inactivity_threshold.total_seconds() // 60)
 
     banner("T+0   Customers build their carts")
-    carts.create_cart(
-        "cart-maya",
-        Identity(IdentityKind.KNOWN, "user-maya"),
-        ContactHandles(email="maya@example.com", push_token="tok-maya",
+    rt.users.ensure(
+        "user-maya", IdentityKind.KNOWN,
+        ContactInfo(email="maya@example.com", push_token="tok-maya",
                        first_name="Maya", currency="USD"),
     )
+    carts.create_cart("cart-maya", "user-maya")
     carts.add_item("cart-maya", CartItem("COAT-1", "Alpaca Coat", 1, Decimal("320.00")))
     carts.add_item("cart-maya", CartItem("SCARF-1", "Silk Scarf", 2, Decimal("45.00")))
     # A handle is reachability, not permission — record marketing consent explicitly.
-    rt.guardrails.grant_consent("user-maya", Channel.EMAIL)
-    rt.guardrails.grant_consent("user-maya", Channel.PUSH)
+    rt.users.grant_consent("user-maya", Channel.EMAIL)
+    rt.users.grant_consent("user-maya", Channel.PUSH)
     print("  cart-maya  : known shopper (email + push, consented) — Alpaca Coat + 2 Silk Scarf")
 
-    carts.create_cart(
-        "cart-guest",
-        Identity(IdentityKind.GUEST, "device-77"),
-        ContactHandles(email="guest@example.com", currency="USD"),
+    rt.users.ensure(
+        "device-77", IdentityKind.GUEST,
+        ContactInfo(email="guest@example.com", currency="USD"),
     )
+    carts.create_cart("cart-guest", "device-77")
     carts.add_item("cart-guest", CartItem("MUG-1", "Stoneware Mug", 4, Decimal("18.00")))
-    rt.guardrails.grant_consent("device-77", Channel.EMAIL)
+    rt.users.grant_consent("device-77", Channel.EMAIL)
     print("  cart-guest : guest, email only (consented) — 4 Stoneware Mug")
 
-    carts.create_cart(
-        "cart-quick",
-        Identity(IdentityKind.KNOWN, "user-quick"),
-        ContactHandles(email="quick@example.com", first_name="Lee"),
+    rt.users.ensure(
+        "user-quick", IdentityKind.KNOWN,
+        ContactInfo(email="quick@example.com", first_name="Lee"),
     )
+    carts.create_cart("cart-quick", "user-quick")
     carts.add_item("cart-quick", CartItem("PEN-1", "Fountain Pen", 1, Decimal("60.00")))
     carts.purchase("cart-quick")
     print("  cart-quick : checked out immediately — must never be disturbed")
@@ -101,7 +101,7 @@ def main() -> None:
     for cid in ("cart-maya", "cart-guest", "cart-quick"):
         cart = carts.get(cid)
         arm = rt.experiments.assign(timing_exp, cart)
-        kind = cart.identity.kind.value
+        kind = rt.users.get(cart.user_id).kind.value
         if arm is None:
             verdict = "not enrolled -> default cadence"
         else:

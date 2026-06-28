@@ -50,6 +50,22 @@ class DetectionTests(unittest.TestCase):
         self.assertEqual(rt.carts.get("c1").status, CartStatus.ACTIVE)
         self.assertEqual(rt.job_store.all_jobs(), [])
 
+    def test_activity_inside_debounce_window_keeps_existing_watch(self) -> None:
+        rt = build_runtime()
+        add_known_cart(rt)
+        original_watch = rt.detector._watch["c1"]
+        rt.advance(timedelta(minutes=1))
+
+        rt.carts.add_item(
+            "c1", CartItem("SKU2", "Hat", 1, Decimal("20.00"))
+        )
+
+        self.assertEqual(rt.detector._watch["c1"], original_watch)
+        rt.advance_to(original_watch)
+        self.assertEqual(rt.carts.get("c1").status, CartStatus.ACTIVE)
+        rt.advance(timedelta(minutes=1))
+        self.assertEqual(rt.carts.get("c1").status, CartStatus.ABANDONED)
+
 
 if __name__ == "__main__":
     unittest.main()

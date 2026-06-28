@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 
 @dataclass
@@ -27,6 +28,27 @@ class MetricsCollector:
     # Per-(experiment, arm) enrollment — the aggregate roll-up of the ExposureLog, so each
     # experiment's arms can actually be compared (the holdout vs. treated split alone can't).
     exposures: Counter = field(default_factory=Counter)
+
+    # ---- guardrail metrics (customer-experience + spend) ---- #
+    opted_out: int = 0                       # marketing opt-outs recorded (rate vs. fired)
+    notification_cost_total: Decimal = Decimal("0")  # summed per-send unit cost
+    # Hard bounces — captured synchronously from the provider's send result (a permanent
+    # delivery failure). Spam complaints and engagement are intentionally not modeled: they
+    # only arrive asynchronously, which we've chosen to keep out of this design.
+    bounced: int = 0                         # hard bounces (undeliverable handle)
+
+    # Future work (deliberately out of scope here): spam-complaint rate, engagement-drop-from-
+    # over-notification, and conversion-cannibalization all need an asynchronous feedback
+    # channel and/or cohort isolation beyond these online counters.
+
+    # ---- system-health metrics ---- #
+    cancelled_after_scheduling: int = 0      # jobs torn down post-schedule (e.g. purchase)
+    retries: int = 0                         # transient-failure re-attempts scheduled
+    transient_errors: int = 0                # transient send failures observed
+    # Dispatch queue lag: how late a job fires vs. its fire_at (seconds).
+    lag_total_seconds: float = 0.0
+    lag_max_seconds: float = 0.0
+    lag_count: int = 0
 
     # ---- recorders (called by components) ---- #
     def record_abandoned(self, in_holdout: bool) -> None:
@@ -67,7 +89,60 @@ class MetricsCollector:
         else:
             self.recovered_treated += 1
 
+    # ---- guardrail recorders ---- #
+    def record_opted_out(self) -> None:
+        self.opted_out += 1
+
+    def record_cost(self, amount: Decimal) -> None:
+        self.notification_cost_total += amount
+
+    def record_bounced(self) -> None:
+        self.bounced += 1
+
+    # ---- system-health recorders ---- #
+    def record_cancelled(self, n: int) -> None:
+        self.cancelled_after_scheduling += n
+
+    def record_retry(self) -> None:
+        self.retries += 1
+
+    def record_transient_error(self) -> None:
+        self.transient_errors += 1
+
+    def record_lag(self, seconds: float) -> None:
+        # Lag can be slightly negative if a job is claimed a hair early; clamp at 0.
+        seconds = max(seconds, 0.0)
+        self.lag_total_seconds += seconds
+        self.lag_max_seconds = max(self.lag_max_seconds, seconds)
+        self.lag_count += 1
+
     # ---- derived ---- #
+    @property
+    def opt_out_rate(self) -> float:
+        """Opt-outs per fired notification — the headline customer-friction guardrail."""
+        return self.opted_out / self.fired if self.fired else 0.0
+
+    @property
+    def bounce_rate(self) -> float:
+        """Hard bounces per provider-reaching attempt (delivered + bounced)."""
+        attempts = self.fired + self.bounced
+        return self.bounced / attempts if attempts else 0.0
+
+    @property
+    def cancellation_rate(self) -> float:
+        """Fraction of scheduled triggers torn down before firing — tunes the abandonment
+        threshold (a high rate means we schedule too eagerly)."""
+        return (
+            self.cancelled_after_scheduling / self.scheduled
+            if self.scheduled
+            else 0.0
+        )
+
+    @property
+    def avg_lag_seconds(self) -> float:
+        return self.lag_total_seconds / self.lag_count if self.lag_count else 0.0
+
+    # ---- recovery rates ---- #
     @property
     def treated_recovery_rate(self) -> float:
         return (
@@ -98,12 +173,22 @@ class MetricsCollector:
             f"  Triggers fired:                {self.fired}",
             f"  Dead-lettered:                 {self.dead_lettered}",
             f"  Unreachable carts:             {self.unreachable}",
-            f"  Ineligible carts (no consent): {self.ineligible}",
+            f"  Ineligible carts (policy):     {self.ineligible}",
             f"  Recovered (treated):           {self.recovered_treated}",
             f"  Recovered (holdout):           {self.recovered_holdout}",
             f"  Treated recovery rate:         {self.treated_recovery_rate:.0%}",
             f"  Holdout recovery rate:         {self.holdout_recovery_rate:.0%}",
             f"  >> Incremental recovery rate:  {self.incremental_recovery_rate:+.0%}",
+            "  ── Guardrails ───────────────────────────────────────",
+            f"  Opt-outs (rate):               {self.opted_out} ({self.opt_out_rate:.1%})",
+            f"  Hard bounces (rate):           {self.bounced} ({self.bounce_rate:.1%})",
+            f"  Notification cost (total):     ${self.notification_cost_total:.4f}",
+            "  ── System health ────────────────────────────────────",
+            f"  Cancelled after scheduling:    {self.cancelled_after_scheduling} "
+            f"({self.cancellation_rate:.0%})",
+            f"  Retries / transient errors:    {self.retries} / {self.transient_errors}",
+            f"  Dispatch lag avg / max (s):    {self.avg_lag_seconds:.1f} / "
+            f"{self.lag_max_seconds:.1f}",
         ]
         if self.skipped:
             lines.append("  Suppressed (operational), by reason:")
