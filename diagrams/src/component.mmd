@@ -1,0 +1,48 @@
+%% Component diagram — services and how they communicate.
+%% Source of truth for diagrams/component_diagram.png. Edit here, then run src/render.sh.
+flowchart TB
+  classDef source fill:#fde9c8,stroke:#d9a441,color:#222;
+  classDef svc fill:#d6e8fb,stroke:#4a90d9,color:#222;
+  classDef infra fill:#ececec,stroke:#9a9a9a,color:#222;
+  classDef sink fill:#fde9c8,stroke:#d9a441,color:#222;
+
+  subgraph SRC[Sources]
+    FE["Cart Frontends<br/>web / mobile"]:::source
+    OMS["Checkout / OMS<br/>+ Payment"]:::source
+  end
+
+  CS["Cart Service<br/>· source of truth"]:::svc
+  BUS["Event Bus<br/>(Kafka / SQS)"]:::infra
+  DET["Abandonment<br/>Detector"]:::svc
+  SCH["Notification<br/>Scheduler"]:::svc
+  JS["Job Store<br/>(time-bucketed SQL, leased)"]:::infra
+  DISP["Notification Dispatcher<br/>(the job runner)"]:::svc
+  PROV["Notification Providers<br/>(Email / SMS / Push)"]:::sink
+
+  FE -- activity --> CS
+  OMS -- purchase --> CS
+  CS -- "CartActivity / CartPurchased" --> BUS
+  BUS -- subscribe --> DET
+  DET -- CartAbandoned --> BUS
+  BUS -- CartAbandoned --> SCH
+  SCH -- "write triggers" --> JS
+  CS -. "CartPurchased -> cancel future" .-> JS
+  JS -- "claim due (lease)" --> DISP
+  DISP -- "publish, then mark FIRED" --> PROV
+
+  subgraph DEC[Consulted at decision time]
+    SUP["Suppression Engine<br/>+ Guardrails"]:::svc
+    PERS["Personalization<br/>Engine"]:::svc
+    EXP["Experimentation<br/>Registry"]:::svc
+    TGT["Targeting<br/>(Rule / Audience)"]:::svc
+    MET["Metrics /<br/>Analytics"]:::infra
+  end
+
+  SCH -. "holdout / timing" .-> EXP
+  SCH -. "abandoned / scheduled" .-> MET
+  DISP -. "should-fire?" .-> SUP
+  DISP -. "variant -> channel / content" .-> EXP
+  DISP -. render .-> PERS
+  DISP -. outcomes .-> MET
+  EXP -. predicates .-> TGT
+  PERS -. predicates .-> TGT

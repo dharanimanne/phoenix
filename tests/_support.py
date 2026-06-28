@@ -1,0 +1,105 @@
+"""Shared helpers for the test-suite.
+
+All tests build a *deterministic* runtime: holdout disabled and a single timing/content
+variant, so assignment is fixed and we can assert exactly which triggers fire. The
+holdout path and bucketing are themselves exercised explicitly in test_experiment_guest.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from cart_recovery import RecoveryConfig, Runtime
+from cart_recovery.core.models import (
+    CartItem,
+    Channel,
+    ContactHandles,
+    Identity,
+    IdentityKind,
+)
+from cart_recovery.support.experimentation import (
+    CONTENT,
+    HOLDOUT,
+    TIMING,
+    Arm,
+    ContentPayload,
+    DiversionUnit,
+    Experiment,
+    build_holdout_experiment,
+)
+
+_CONTROL = ContentPayload("control", (Channel.EMAIL, Channel.PUSH, Channel.SMS))
+
+
+def single_variant_experiments(config: RecoveryConfig, offsets=None) -> dict:
+    """One timing + one content arm so assignment is fixed and assertions are exact.
+
+    Holdout still honours ``config.holdout_percent`` so the holdout path can be driven.
+    """
+    return {
+        HOLDOUT: build_holdout_experiment(config),
+        TIMING: Experiment(
+            TIMING,
+            DiversionUnit.IDENTITY,
+            (Arm("standard", 100, offsets or config.reminder_offsets),),
+        ),
+        CONTENT: Experiment(
+            CONTENT, DiversionUnit.IDENTITY, (Arm("control", 100, _CONTROL),)
+        ),
+    }
+
+
+def build_runtime(holdout_percent: int = 0, offsets=None, **config_overrides) -> Runtime:
+    config = RecoveryConfig(holdout_percent=holdout_percent, **config_overrides)
+    return Runtime(
+        config=config,
+        experiments=single_variant_experiments(config, offsets),
+    )
+
+
+def add_known_cart(
+    rt: Runtime,
+    cart_id: str = "c1",
+    *,
+    email: str | None = "user@example.com",
+    first_name: str | None = "Sam",
+    push_token: str | None = None,
+    phone: str | None = None,
+    country: str = "US",
+    sku: str = "SKU1",
+    name: str = "Wool Coat",
+    price: str = "180.00",
+):
+    rt.carts.create_cart(
+        cart_id,
+        Identity(IdentityKind.KNOWN, f"user-{cart_id}"),
+        ContactHandles(
+            email=email, first_name=first_name, push_token=push_token,
+            phone=phone, country=country,
+        ),
+    )
+    rt.carts.add_item(cart_id, CartItem(sku, name, 1, Decimal(price)))
+    return rt.carts.get(cart_id)
+
+
+def add_guest_cart(
+    rt: Runtime,
+    cart_id: str = "g1",
+    *,
+    email: str | None = None,
+    push_token: str | None = None,
+    phone: str | None = None,
+    country: str = "US",
+    sku: str = "SKU9",
+    name: str = "Linen Shirt",
+    price: str = "90.00",
+):
+    rt.carts.create_cart(
+        cart_id,
+        Identity(IdentityKind.GUEST, f"device-{cart_id}"),
+        ContactHandles(
+            email=email, push_token=push_token, phone=phone,
+            first_name=None, country=country,
+        ),
+    )
+    rt.carts.add_item(cart_id, CartItem(sku, name, 1, Decimal(price)))
+    return rt.carts.get(cart_id)

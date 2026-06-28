@@ -1,0 +1,36 @@
+%% Sequence diagram — activity -> abandonment -> schedule -> dispatch, with purchase cancellation.
+%% Source of truth for diagrams/sequence_diagram.png. Edit here, then run src/render.sh.
+sequenceDiagram
+  autonumber
+  participant U as Shopper / Frontend
+  participant CS as Cart Service
+  participant BUS as Event Bus
+  participant DET as Abandonment Detector
+  participant SCH as Notification Scheduler
+  participant JS as Job Store
+  participant DISP as Notification Dispatcher
+  participant PR as Provider (mock)
+
+  U->>CS: add / update item
+  CS->>BUS: CartActivity
+  BUS->>DET: CartActivity (arm check, debounced)
+
+  Note over DET: inactivity threshold elapses
+  DET->>CS: mark ABANDONED (anchor = last_activity, cycle++)
+  DET->>BUS: CartAbandoned
+  BUS->>SCH: CartAbandoned
+  SCH->>SCH: assign holdout / timing
+  SCH->>JS: write triggers {cart, stage, cycle, fire_at, idem key}
+
+  Note over JS,DISP: reminder offset becomes due
+  DISP->>JS: claim_due (lease)
+  JS-->>DISP: due trigger
+  DISP->>DISP: should-fire? -> resolve variant + render
+  DISP->>PR: send (idempotency key) [mock]
+  PR-->>DISP: ok
+  DISP->>JS: mark FIRED (only after publish)
+
+  Note over U,JS: if the shopper buys first
+  U->>CS: purchase
+  CS->>BUS: CartPurchased
+  CS-->>JS: cancel future triggers (optimization — trigger-time check catches any race)
