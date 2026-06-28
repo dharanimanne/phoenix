@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
+from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,14 @@ class RecoveryConfig:
     high_value_threshold: Decimal = Decimal("150.00")
 
     # ------------------------------------------------------------------ #
+    # Consent / jurisdiction (compliance-first eligibility)
+    # ------------------------------------------------------------------ #
+    # Regions (ContactHandles.country values) we're permitted to market into. None means
+    # "no jurisdiction restriction"; an empty/limited set gates everyone outside it out of
+    # the recovery program (and out of the experiment denominator).
+    allowed_regions: Optional[frozenset[str]] = None
+
+    # ------------------------------------------------------------------ #
     # Guardrails (customer-first)
     # ------------------------------------------------------------------ #
     cooldown_between_messages: timedelta = timedelta(hours=4)
@@ -68,5 +77,18 @@ class RecoveryConfig:
     # Base for exponential backoff on transient send failures.
     retry_backoff_base: timedelta = timedelta(minutes=1)
 
-    # Spreads fire times to avoid a thundering herd at peak; off here for determinism.
+    # Fixed offset added to every fire time. Off by default (kept for back-compat); for
+    # spreading a synchronized burst use `jitter_window` below, which is per-job.
     jitter: timedelta = timedelta(0)
+
+    # Per-job deterministic jitter: each job is nudged by hash(idempotency_key) % window,
+    # so a burst that all comes due at once is spread evenly across the window instead of
+    # firing in a single thundering-herd instant. Deterministic => reproducible in tests.
+    # Off (0) by default so the suite asserts exact fire times.
+    jitter_window: timedelta = timedelta(0)
+
+    # Optional per-provider safety valve: the most sends a single channel will make in one
+    # dispatcher tick. When the budget is hit, remaining jobs stay PENDING and are drained
+    # on later ticks (delayed, never dropped — consistent with the spike philosophy).
+    # None = unbounded.
+    max_sends_per_channel_per_tick: Optional[int] = None

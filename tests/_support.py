@@ -56,6 +56,17 @@ def build_runtime(holdout_percent: int = 0, offsets=None, **config_overrides) ->
     )
 
 
+def _grant_consent_for_handles(rt: Runtime, cart) -> None:
+    """Record marketing consent for every channel this cart is reachable on.
+
+    A handle is reachability, not permission (see EligibilityEngine), so fixtures grant
+    consent explicitly to mirror a shopper who opted in. Tests that exercise the
+    no-consent path pass ``consent=False``.
+    """
+    for channel in cart.contact.reachable_channels():
+        rt.guardrails.grant_consent(cart.identity.ref, channel)
+
+
 def add_known_cart(
     rt: Runtime,
     cart_id: str = "c1",
@@ -68,6 +79,7 @@ def add_known_cart(
     sku: str = "SKU1",
     name: str = "Wool Coat",
     price: str = "180.00",
+    consent: bool = True,
 ):
     rt.carts.create_cart(
         cart_id,
@@ -78,7 +90,10 @@ def add_known_cart(
         ),
     )
     rt.carts.add_item(cart_id, CartItem(sku, name, 1, Decimal(price)))
-    return rt.carts.get(cart_id)
+    cart = rt.carts.get(cart_id)
+    if consent:
+        _grant_consent_for_handles(rt, cart)
+    return cart
 
 
 def add_guest_cart(
@@ -92,6 +107,7 @@ def add_guest_cart(
     sku: str = "SKU9",
     name: str = "Linen Shirt",
     price: str = "90.00",
+    consent: bool = True,
 ):
     rt.carts.create_cart(
         cart_id,
@@ -102,4 +118,7 @@ def add_guest_cart(
         ),
     )
     rt.carts.add_item(cart_id, CartItem(sku, name, 1, Decimal(price)))
-    return rt.carts.get(cart_id)
+    cart = rt.carts.get(cart_id)
+    if consent:
+        _grant_consent_for_handles(rt, cart)
+    return cart

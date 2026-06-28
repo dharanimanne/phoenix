@@ -33,6 +33,11 @@ HOLDOUT = "global_holdout"
 TIMING = "reminder_timing"
 CONTENT = "reminder_content"
 
+# The control arm of the holdout experiment. A stored exposure with this arm is the
+# immutable record that a subject was in the no-notification control group — used to
+# attribute outcomes without recomputing from (mutable) live config.
+HOLDOUT_ARM_KEY = "holdout"
+
 
 @dataclass(frozen=True)
 class ContentPayload:
@@ -49,7 +54,7 @@ def build_holdout_experiment(config: RecoveryConfig) -> Experiment[bool]:
         HOLDOUT,
         DiversionUnit.IDENTITY,
         (
-            Arm("holdout", held, True),
+            Arm(HOLDOUT_ARM_KEY, held, True),
             Arm("treated", 100 - held, False),
         ),
     )

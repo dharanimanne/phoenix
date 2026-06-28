@@ -40,7 +40,9 @@ class ExperimentGuestTests(unittest.TestCase):
 
         self.assertEqual(rt.job_store.all_jobs(), [])
         self.assertEqual(rt.metrics.unreachable, 1)
-        self.assertEqual(rt.metrics.abandoned_eligible_treated, 1)
+        # An unreachable cart is NOT eligible, so it never enters the experiment
+        # denominator (eligibility is established before randomisation).
+        self.assertEqual(rt.metrics.abandoned_eligible_treated, 0)
 
     def test_full_holdout_schedules_nothing(self) -> None:
         rt = build_runtime(holdout_percent=100)

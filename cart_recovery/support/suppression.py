@@ -11,20 +11,60 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from cart_recovery.config import RecoveryConfig
-from cart_recovery.core.models import Cart, CartStatus, NotificationJob
+from cart_recovery.core.models import Cart, CartStatus, Channel, NotificationJob
+from cart_recovery.infrastructure.guardrails_store import (
+    GuardrailsStore,
+    InMemoryGuardrailsStore,
+)
 
 
 @dataclass
 class Guardrails:
-    """Cross-cart consent + frequency state the cart object can't hold on its own."""
+    """Cross-cart consent + frequency state the cart object can't hold on its own.
+
+    Backed by an optional ``GuardrailsStore`` so consent / opt-outs / frequency counters
+    survive a restart; every mutation writes through. The default store is a no-op.
+    """
     opted_out: set[str] = field(default_factory=set)             # identity refs
+    # Affirmative marketing consent, per identity, per channel. A contact *handle* is
+    # reachability, NOT permission — only a recorded grant here makes a channel sendable.
+    marketing_consent: dict[str, set[Channel]] = field(default_factory=dict)
     _daily_sends: dict[tuple[str, date], int] = field(default_factory=dict)
+    store: GuardrailsStore = field(default_factory=InMemoryGuardrailsStore)
+
+    def __post_init__(self) -> None:
+        loaded = self.store.load()
+        if loaded is not None:
+            self.opted_out = loaded["opted_out"]
+            self.marketing_consent = loaded["consent"]
+            self._daily_sends = loaded["daily_sends"]
+
+    def _persist(self) -> None:
+        self.store.save(
+            {
+                "opted_out": self.opted_out,
+                "consent": self.marketing_consent,
+                "daily_sends": self._daily_sends,
+            }
+        )
 
     def is_opted_out(self, identity_ref: str) -> bool:
         return identity_ref in self.opted_out
 
     def opt_out(self, identity_ref: str) -> None:
         self.opted_out.add(identity_ref)
+        self._persist()
+
+    def grant_consent(self, identity_ref: str, channel: Channel) -> None:
+        self.marketing_consent.setdefault(identity_ref, set()).add(channel)
+        self._persist()
+
+    def revoke_consent(self, identity_ref: str, channel: Channel) -> None:
+        self.marketing_consent.get(identity_ref, set()).discard(channel)
+        self._persist()
+
+    def has_consent(self, identity_ref: str, channel: Channel) -> bool:
+        return channel in self.marketing_consent.get(identity_ref, set())
 
     def sends_today(self, identity_ref: str, when: datetime) -> int:
         return self._daily_sends.get((identity_ref, when.date()), 0)
@@ -32,6 +72,7 @@ class Guardrails:
     def record_send(self, identity_ref: str, when: datetime) -> None:
         key = (identity_ref, when.date())
         self._daily_sends[key] = self._daily_sends.get(key, 0) + 1
+        self._persist()
 
 
 @dataclass(frozen=True)

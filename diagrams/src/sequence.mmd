@@ -1,36 +1,78 @@
-%% Sequence diagram — activity -> abandonment -> schedule -> dispatch, with purchase cancellation.
+%% Sequence diagram — durable state, eligibility, dispatch revalidation, and failure replay.
 %% Source of truth for diagrams/sequence_diagram.png. Edit here, then run src/render.sh.
 sequenceDiagram
   autonumber
   participant U as Shopper / Frontend
   participant CS as Cart Service
+  participant CDB as Cart Store
   participant BUS as Event Bus
-  participant DET as Abandonment Detector
-  participant SCH as Notification Scheduler
+  participant DET as Detector
+  participant POL as Eligibility / Guardrails
+  participant EXP as Experiments / Exposure
+  participant SCH as Scheduler
   participant JS as Job Store
-  participant DISP as Notification Dispatcher
+  participant DISP as Dispatcher
   participant PR as Provider (mock)
 
   U->>CS: add / update item
-  CS->>BUS: CartActivity
-  BUS->>DET: CartActivity (arm check, debounced)
-
+  CS->>CDB: persist cart + version
+  CS->>BUS: CartActivity(event_id)
+  BUS->>DET: activity signal
   Note over DET: inactivity threshold elapses
-  DET->>CS: mark ABANDONED (anchor = last_activity, cycle++)
-  DET->>BUS: CartAbandoned
+  DET->>CDB: read current cart
+  DET->>CS: mark ABANDONED (anchor, cycle++)
+  CS->>CDB: persist abandoned state
+  DET->>BUS: CartAbandoned(event_id)
+
   BUS->>SCH: CartAbandoned
-  SCH->>SCH: assign holdout / timing
-  SCH->>JS: write triggers {cart, stage, cycle, fire_at, idem key}
+  SCH->>POL: reachable + consented + allowed region?
+  alt ineligible
+    SCH-->>SCH: record reason and do not enroll
+  else eligible
+    SCH->>EXP: bind + log holdout / timing
+    alt holdout
+      SCH-->>SCH: no trigger jobs
+    else treated
+      SCH->>JS: batch INSERT unique cart:cycle:stage + jitter
+    end
+  end
 
-  Note over JS,DISP: reminder offset becomes due
-  DISP->>JS: claim_due (lease)
-  JS-->>DISP: due trigger
-  DISP->>DISP: should-fire? -> resolve variant + render
-  DISP->>PR: send (idempotency key) [mock]
-  PR-->>DISP: ok
-  DISP->>JS: mark FIRED (only after publish)
+  Note over CDB,JS: cart, consent, and scheduled jobs can survive restart
+  Note over JS,DISP: reminder becomes due
+  DISP->>JS: claim_due under lease
+  JS-->>DISP: trigger job
+  DISP->>CDB: read cart + version
+  DISP->>POL: suppression + eligible channels
+  DISP->>EXP: resolve/log content arm
+  DISP-->>DISP: render personalized message
+  DISP->>CDB: re-read version before publish
 
-  Note over U,JS: if the shopper buys first
-  U->>CS: purchase
-  CS->>BUS: CartPurchased
-  CS-->>JS: cancel future triggers (optimization — trigger-time check catches any race)
+  alt purchase or policy change raced with render
+    DISP->>POL: re-run suppression on fresh state
+    DISP->>JS: mark SKIPPED when no longer allowed
+  else send still allowed
+    DISP->>PR: publish(idempotency_key)
+    alt success
+      PR-->>DISP: accepted
+      DISP->>JS: mark FIRED
+      DISP->>CDB: persist notification bookkeeping
+    else transient failure
+      PR--xDISP: timeout / exception
+      DISP->>JS: retry with backoff or mark DEAD
+    else permanent failure
+      PR--xDISP: permanent error
+      DISP->>JS: mark DEAD
+    end
+  end
+
+  opt controlled DLQ replay after remediation
+    DISP->>JS: reset DEAD job to PENDING
+  end
+
+  opt shopper purchases before a future trigger
+    U->>CS: purchase
+    CS->>CDB: persist RECOVERED + version
+    CS->>BUS: CartPurchased(event_id)
+    BUS->>JS: cancel pending jobs
+    BUS->>EXP: attribute outcome from stored holdout arm
+  end

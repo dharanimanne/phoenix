@@ -16,8 +16,10 @@ class MetricsCollector:
     abandoned_eligible_treated: int = 0
     abandoned_eligible_holdout: int = 0
     unreachable: int = 0
+    ineligible: int = 0
     scheduled: int = 0
     fired: int = 0
+    deferred: int = 0
     dead_lettered: int = 0
     recovered_treated: int = 0
     recovered_holdout: int = 0
@@ -36,11 +38,19 @@ class MetricsCollector:
     def record_unreachable(self) -> None:
         self.unreachable += 1
 
+    def record_ineligible(self) -> None:
+        # Reachable but not sendable: no marketing consent, or outside an allowed region.
+        self.ineligible += 1
+
     def record_scheduled(self) -> None:
         self.scheduled += 1
 
     def record_fired(self) -> None:
         self.fired += 1
+
+    def record_deferred(self) -> None:
+        # Held back by a per-channel tick budget — will be retried on a later tick.
+        self.deferred += 1
 
     def record_skipped(self, reason: str) -> None:
         self.skipped[reason] += 1
@@ -88,6 +98,7 @@ class MetricsCollector:
             f"  Triggers fired:                {self.fired}",
             f"  Dead-lettered:                 {self.dead_lettered}",
             f"  Unreachable carts:             {self.unreachable}",
+            f"  Ineligible carts (no consent): {self.ineligible}",
             f"  Recovered (treated):           {self.recovered_treated}",
             f"  Recovered (holdout):           {self.recovered_holdout}",
             f"  Treated recovery rate:         {self.treated_recovery_rate:.0%}",

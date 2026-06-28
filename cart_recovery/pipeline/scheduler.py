@@ -7,9 +7,10 @@ experiments change without rescheduling.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
-from datetime import datetime
+from datetime import timedelta
 
 from cart_recovery.pipeline.cart_service import CartService
 from cart_recovery.config import RecoveryConfig
@@ -20,11 +21,12 @@ from cart_recovery.core.models import Cart
 from cart_recovery.support.experimentation import (
     HOLDOUT,
     TIMING,
-    Arm,
     ExperimentRegistry,
     ExposureLog,
+    record_exposure,
 )
 from cart_recovery.infrastructure.job_store import JobStore
+from cart_recovery.support.eligibility import EligibilityEngine, Ineligibility
 from cart_recovery.support.metrics import MetricsCollector
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ class NotificationScheduler:
         carts: CartService,
         job_store: JobStore,
         experiments: ExperimentRegistry,
+        eligibility: EligibilityEngine,
         config: RecoveryConfig,
         metrics: MetricsCollector,
         exposures: ExposureLog,
@@ -45,45 +48,53 @@ class NotificationScheduler:
         self._carts = carts
         self._job_store = job_store
         self._experiments = experiments
+        self._eligibility = eligibility
         self._config = config
         self._metrics = metrics
         self._exposures = exposures
         bus.subscribe(CartAbandonedEvent, self.on_abandoned)
 
-    def _record_exposure(
-        self, cart: Cart, experiment: str, arm: Arm, at: datetime
-    ) -> None:
-        """Pin which arm this cart got, to both the lineage log and the aggregate roll-up."""
-        self._exposures.record(
-            cart_id=cart.cart_id,
-            identity_ref=cart.identity.ref,
-            experiment=experiment,
-            arm=arm.key,
-            at=at,
-        )
-        self._metrics.record_exposure(experiment, arm.key)
+    def _jitter_for(self, idempotency_key: str) -> timedelta:
+        """Deterministic per-job spread: hash(key) mod the configured window. Reuses the
+        same sha256 bucketing idiom as experiment assignment, so it's reproducible."""
+        window = int(self._config.jitter_window.total_seconds())
+        if window <= 0:
+            return timedelta(0)
+        digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        return timedelta(seconds=int(digest, 16) % window)
 
     def on_abandoned(self, event: CartAbandonedEvent) -> None:
         cart = self._carts.get(event.cart_id)
         if cart is None or not cart.has_items():
             return
 
+        # Eligibility-first: establish that we may lawfully contact this cart on *some*
+        # channel (reachable + consented + in-jurisdiction) BEFORE randomising it into the
+        # experiment or counting it in the eligible-abandoned denominator. An ineligible
+        # cart never belongs in the experiment's numerator or denominator.
+        # (A production system hands these off to a retargeting/ads audience instead.)
+        if not self._eligibility.eligible_channels(cart):
+            reason = self._eligibility.reason(cart)
+            if reason is Ineligibility.UNREACHABLE:
+                self._metrics.record_unreachable()
+            else:
+                self._metrics.record_ineligible()
+            logger.warning("cart %s ineligible (%s) — not scheduling", cart.cart_id, reason.value)
+            return
+
         # Holdout is the control group — it receives nothing, which is exactly what
         # makes the incremental recovery rate measurable.
         holdout_exp = self._experiments.get(HOLDOUT)
         holdout = self._experiments.assign_required(holdout_exp, cart)
-        self._record_exposure(cart, HOLDOUT, holdout, event.abandoned_at)
+        record_exposure(
+            self._exposures, self._metrics, self._experiments,
+            cart=cart, experiment=HOLDOUT, arm=holdout,
+            at=event.abandoned_at, decision_point="schedule",
+        )
         in_holdout = holdout.value
         self._metrics.record_abandoned(in_holdout)
         if in_holdout:
             logger.info("cart %s in holdout — not scheduling", cart.cart_id)
-            return
-
-        # Contactable-first: nothing to schedule if we can't reach this cart at all.
-        # (A production system hands these off to a retargeting/ads audience instead.)
-        if not cart.contact.reachable_channels():
-            logger.warning("cart %s unreachable — not scheduling", cart.cart_id)
-            self._metrics.record_unreachable()
             return
 
         # TIMING binds here — the offsets *are* the schedule. Timing is a *conditional*
@@ -92,16 +103,21 @@ class NotificationScheduler:
         timing_exp = self._experiments.get(TIMING)
         timing = self._experiments.assign(timing_exp, cart)
         if timing is not None:  # only enrolled carts are exposed to a timing arm
-            self._record_exposure(cart, TIMING, timing, event.abandoned_at)
+            record_exposure(
+                self._exposures, self._metrics, self._experiments,
+                cart=cart, experiment=TIMING, arm=timing,
+                at=event.abandoned_at, decision_point="schedule",
+            )
         offsets = timing.value if timing is not None else self._config.reminder_offsets
-        scheduled = 0
+        # Build the batch, then write it in one shot (one transaction on a SQL backend).
+        jobs: list[NotificationJob] = []
         for stage, offset in enumerate(offsets):
-            fire_at = event.abandoned_at + offset + self._config.jitter
             idempotency_key = f"{cart.cart_id}:{event.cycle}:{stage}"
-            # Idempotent scheduling: if this exact trigger already fired, don't re-create it.
-            if self._job_store.already_succeeded(idempotency_key):
-                continue
-            self._job_store.add(
+            fire_at = (
+                event.abandoned_at + offset + self._config.jitter
+                + self._jitter_for(idempotency_key)
+            )
+            jobs.append(
                 NotificationJob(
                     job_id=str(uuid.uuid4()),
                     cart_id=cart.cart_id,
@@ -111,8 +127,9 @@ class NotificationScheduler:
                     idempotency_key=idempotency_key,
                 )
             )
+        scheduled = self._job_store.add_many(jobs)  # store dedups on idempotency_key
+        for _ in range(scheduled):
             self._metrics.record_scheduled()
-            scheduled += 1
         logger.info(
             "scheduled %d trigger(s) for cart %s (timing=%s)",
             scheduled, cart.cart_id, timing.key if timing is not None else "default",

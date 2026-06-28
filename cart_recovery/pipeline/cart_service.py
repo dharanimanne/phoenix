@@ -17,26 +17,32 @@ from cart_recovery.core.models import (
     Identity,
     IdentityKind,
 )
+from cart_recovery.infrastructure.cart_store import CartStore, InMemoryCartStore
 from cart_recovery.infrastructure.event_bus import EventBus
 from cart_recovery.core.events import CartActivityEvent, CartEventKind, CartPurchasedEvent
 
 
 class CartService:
-    def __init__(self, bus: EventBus, clock: Clock) -> None:
+    def __init__(
+        self, bus: EventBus, clock: Clock, store: Optional[CartStore] = None
+    ) -> None:
         self._bus = bus
         self._clock = clock
-        self._carts: dict[str, Cart] = {}
+        # Authoritative cart state lives behind a store seam. The default in-memory store
+        # holds live references (identical to the old dict); a SqliteCartStore makes the
+        # state durable across a restart. Every mutation writes through.
+        self._store: CartStore = store or InMemoryCartStore()
 
     # ---- reads ---- #
     def get(self, cart_id: str) -> Optional[Cart]:
-        return self._carts.get(cart_id)
+        return self._store.get(cart_id)
 
     # ---- lifecycle ---- #
     def create_cart(
         self, cart_id: str, identity: Identity, contact: ContactHandles
     ) -> Cart:
         cart = Cart(cart_id=cart_id, identity=identity, contact=contact)
-        self._carts[cart_id] = cart
+        self._store.upsert(cart)
         return cart
 
     def _touch(self, cart: Cart, kind: CartEventKind, now: datetime) -> None:
@@ -47,6 +53,7 @@ class CartService:
             cart.status = CartStatus.ACTIVE
         cart.last_activity_at = now
         cart.version += 1
+        self._store.upsert(cart)
         self._bus.publish(CartActivityEvent(cart.cart_id, kind, now))
 
     def add_item(self, cart_id: str, item: CartItem) -> None:
@@ -85,6 +92,7 @@ class CartService:
             else CartStatus.PURCHASED
         )
         cart.version += 1
+        self._store.upsert(cart)
         self._bus.publish(CartPurchasedEvent(cart_id, now))
 
     # ---- called by the detector ---- #
@@ -94,6 +102,7 @@ class CartService:
         cart.cycle += 1                       # new recovery cycle
         cart.notifications_sent_this_cycle = 0
         cart.version += 1
+        self._store.upsert(cart)
 
     # ---- called by the dispatcher after a successful send ---- #
     def record_notification(self, cart: Cart, now: datetime) -> None:
@@ -101,22 +110,25 @@ class CartService:
         cart.last_notified_cycle = cart.cycle
         cart.notifications_sent_this_cycle += 1
         cart.version += 1
+        self._store.upsert(cart)
 
     # ---- identity resolution / stitching ---- #
     def link_guest_to_user(
         self, cart_id: str, user_id: str, contact: ContactHandles | None = None
     ) -> None:
-        """Promote a guest cart to a known user on login. In production you'd also
-        merge any pre-existing user cart and carry the experiment assignment forward."""
+        """Promote a guest cart to a known user on login. The experimentation subject
+        (``cart.subject_id``) is deliberately left unchanged so the shopper keeps their
+        arm. In production you'd also merge any pre-existing user cart."""
         cart = self._require(cart_id)
         cart.identity = Identity(IdentityKind.KNOWN, user_id)
         if contact is not None:
             cart.contact = contact
         cart.version += 1
+        self._store.upsert(cart)
 
     # ---- internal ---- #
     def _require(self, cart_id: str) -> Cart:
-        cart = self._carts.get(cart_id)
+        cart = self._store.get(cart_id)
         if cart is None:
             raise KeyError(f"unknown cart {cart_id!r}")
         return cart

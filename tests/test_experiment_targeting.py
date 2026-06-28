@@ -159,6 +159,8 @@ class ConditionalTimingSchedulingTests(unittest.TestCase):
             ContactHandles(email="x@example.com", first_name="Sam", locale="en-US"),
         )
         rt.carts.add_item(cart_id, CartItem("SKU", "Thing", 1, Decimal(price)))
+        # A handle is reachability, not consent — grant it so the cart is eligible.
+        rt.guardrails.grant_consent(f"ref-{cart_id}", Channel.EMAIL)
 
     def test_high_value_known_cart_is_enrolled_in_a_cadence(self) -> None:
         rt = self._runtime()

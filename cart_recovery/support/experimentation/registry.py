@@ -58,7 +58,9 @@ class ExperimentRegistry:
 
     def _unit_key(self, unit: DiversionUnit, cart: Cart) -> str:
         if unit is DiversionUnit.IDENTITY:
-            return cart.identity.ref
+            # The stable experimentation subject, NOT the live identity ref — so a
+            # guest -> known promotion can't re-bucket the shopper mid-experiment.
+            return cart.subject_id
         return cart.cart_id
 
     def _attributes(self, cart: Cart) -> dict[str, Any]:

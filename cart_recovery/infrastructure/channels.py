@@ -29,6 +29,13 @@ class SendResult:
     error: Optional[str] = None
 
 
+class PermanentDeliveryError(Exception):
+    """A non-retryable send failure (e.g. invalid address, hard bounce, unsubscribed at
+    the provider). The dispatcher dead-letters these immediately instead of backing off —
+    retrying a permanent error only wastes attempts. Any other exception is treated as
+    transient and retried with backoff."""
+
+
 class NotificationChannel(Protocol):
     @property
     def channel(self) -> Channel: ...

@@ -7,9 +7,14 @@ Keeping these as small frozen dataclasses makes the communication paths explicit
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+
+
+def _new_event_id() -> str:
+    return str(uuid.uuid4())
 
 
 class CartEventKind(str, Enum):
@@ -25,12 +30,16 @@ class CartActivityEvent:
     cart_id: str
     kind: CartEventKind
     occurred_at: datetime
+    # Unique id so consumers can dedup a redelivered event (the general primitive; the
+    # outcome path also dedups on its semantic key — see runtime.on_purchase).
+    event_id: str = field(default_factory=_new_event_id)
 
 
 @dataclass(frozen=True)
 class CartPurchasedEvent:
     cart_id: str
     occurred_at: datetime
+    event_id: str = field(default_factory=_new_event_id)
 
 
 @dataclass(frozen=True)
@@ -39,3 +48,4 @@ class CartAbandonedEvent:
     cart_id: str
     abandoned_at: datetime           # the anchor: last_activity + X
     cycle: int
+    event_id: str = field(default_factory=_new_event_id)

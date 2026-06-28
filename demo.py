@@ -69,7 +69,10 @@ def main() -> None:
     )
     carts.add_item("cart-maya", CartItem("COAT-1", "Alpaca Coat", 1, Decimal("320.00")))
     carts.add_item("cart-maya", CartItem("SCARF-1", "Silk Scarf", 2, Decimal("45.00")))
-    print("  cart-maya  : known shopper (email + push) — Alpaca Coat + 2 Silk Scarf")
+    # A handle is reachability, not permission — record marketing consent explicitly.
+    rt.guardrails.grant_consent("user-maya", Channel.EMAIL)
+    rt.guardrails.grant_consent("user-maya", Channel.PUSH)
+    print("  cart-maya  : known shopper (email + push, consented) — Alpaca Coat + 2 Silk Scarf")
 
     carts.create_cart(
         "cart-guest",
@@ -77,7 +80,8 @@ def main() -> None:
         ContactHandles(email="guest@example.com", currency="USD"),
     )
     carts.add_item("cart-guest", CartItem("MUG-1", "Stoneware Mug", 4, Decimal("18.00")))
-    print("  cart-guest : guest, email only — 4 Stoneware Mug")
+    rt.guardrails.grant_consent("device-77", Channel.EMAIL)
+    print("  cart-guest : guest, email only (consented) — 4 Stoneware Mug")
 
     carts.create_cart(
         "cart-quick",

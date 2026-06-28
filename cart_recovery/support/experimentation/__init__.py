@@ -9,6 +9,7 @@ Public surface:
 from cart_recovery.support.experimentation.catalog import (
     CONTENT,
     HOLDOUT,
+    HOLDOUT_ARM_KEY,
     TIMING,
     ContentPayload,
     build_content_experiment,
@@ -25,7 +26,11 @@ from cart_recovery.support.experimentation.framework import (
     Operator,
     Rule,
 )
-from cart_recovery.support.experimentation.exposure import Exposure, ExposureLog
+from cart_recovery.support.experimentation.exposure import (
+    Exposure,
+    ExposureLog,
+    record_exposure,
+)
 from cart_recovery.support.experimentation.registry import ExperimentRegistry
 
 __all__ = [
@@ -39,12 +44,14 @@ __all__ = [
     "ExperimentRegistry",
     "Exposure",
     "ExposureLog",
+    "record_exposure",
     "ContentPayload",
     "build_default_experiments",
     "build_holdout_experiment",
     "build_timing_experiment",
     "build_content_experiment",
     "HOLDOUT",
+    "HOLDOUT_ARM_KEY",
     "TIMING",
     "CONTENT",
 ]

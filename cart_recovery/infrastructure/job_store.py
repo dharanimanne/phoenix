@@ -15,6 +15,7 @@ from cart_recovery.core.models import JobStatus, NotificationJob
 
 class JobStore(Protocol):
     def add(self, job: NotificationJob) -> None: ...
+    def add_many(self, jobs: list[NotificationJob]) -> int: ...
     def get(self, job_id: str) -> Optional[NotificationJob]: ...
     def update(self, job: NotificationJob) -> None: ...
     def claim_due(
@@ -23,6 +24,7 @@ class JobStore(Protocol):
     def already_succeeded(self, idempotency_key: str) -> bool: ...
     def cancel_pending_for_cart(self, cart_id: str, now: datetime) -> int: ...
     def pending_for_cart(self, cart_id: str) -> list[NotificationJob]: ...
+    def dead_jobs(self) -> list[NotificationJob]: ...
     def all_jobs(self) -> list[NotificationJob]: ...
 
 
@@ -32,9 +34,23 @@ class JobStore(Protocol):
 class InMemoryJobStore:
     def __init__(self) -> None:
         self._jobs: dict[str, NotificationJob] = {}
+        # Every idempotency_key ever scheduled — the in-process analogue of the SQLite
+        # UNIQUE(idempotency_key) constraint. A replayed abandonment event re-`add`s the
+        # same key and is silently ignored, so no duplicate PENDING job is created.
+        self._keys: set[str] = set()
 
     def add(self, job: NotificationJob) -> None:
+        if job.idempotency_key in self._keys:
+            return  # idempotent: this (cart, cycle, stage) trigger already exists
+        self._keys.add(job.idempotency_key)
         self._jobs[job.job_id] = job
+
+    def add_many(self, jobs: list[NotificationJob]) -> int:
+        """Batch insert; returns how many were newly added (duplicates are ignored)."""
+        before = len(self._jobs)
+        for job in jobs:
+            self.add(job)
+        return len(self._jobs) - before
 
     def get(self, job_id: str) -> Optional[NotificationJob]:
         return self._jobs.get(job_id)
@@ -82,6 +98,9 @@ class InMemoryJobStore:
             if j.cart_id == cart_id and j.status is JobStatus.PENDING
         ]
 
+    def dead_jobs(self) -> list[NotificationJob]:
+        return [j for j in self._jobs.values() if j.status is JobStatus.DEAD]
+
     def all_jobs(self) -> list[NotificationJob]:
         return list(self._jobs.values())
 
@@ -125,6 +144,12 @@ class SqliteJobStore:
             "CREATE INDEX IF NOT EXISTS idx_jobs_due "
             "ON notification_jobs (status, fire_at)"
         )
+        # Idempotent scheduling at the storage layer: a replayed abandonment event tries
+        # to INSERT a row with an existing idempotency_key and is ignored (see `add`).
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idem "
+            "ON notification_jobs (idempotency_key)"
+        )
         self._conn.commit()
 
     # -- row <-> object mapping -------------------------------------------- #
@@ -144,8 +169,10 @@ class SqliteJobStore:
         )
 
     def add(self, job: NotificationJob) -> None:
+        # OR IGNORE: a duplicate idempotency_key (replayed event) is a no-op, never an
+        # overwrite — so an in-flight job's status/attempts are preserved.
         self._conn.execute(
-            "INSERT OR REPLACE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 job.job_id, job.cart_id, _iso(job.fire_at), job.stage, job.cycle,
                 job.idempotency_key, job.status.value, job.attempts,
@@ -154,7 +181,43 @@ class SqliteJobStore:
         )
         self._conn.commit()
 
-    update = add  # INSERT OR REPLACE upserts, so update == add here
+    def add_many(self, jobs: list[NotificationJob]) -> int:
+        """Batch insert in one transaction; returns how many rows were newly inserted
+        (duplicate idempotency_keys are ignored)."""
+        if not jobs:
+            return 0
+        before = self._conn.total_changes
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO notification_jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [
+                (
+                    j.job_id, j.cart_id, _iso(j.fire_at), j.stage, j.cycle,
+                    j.idempotency_key, j.status.value, j.attempts,
+                    _iso(j.lease_until), j.last_error,
+                )
+                for j in jobs
+            ],
+        )
+        self._conn.commit()
+        return self._conn.total_changes - before
+
+    def update(self, job: NotificationJob) -> None:
+        # Mutate an existing row by its job_id (status/attempts/lease/backoff). Distinct
+        # from `add` so retries don't trip the UNIQUE(idempotency_key) constraint.
+        self._conn.execute(
+            """
+            UPDATE notification_jobs
+               SET cart_id = ?, fire_at = ?, stage = ?, cycle = ?, idempotency_key = ?,
+                   status = ?, attempts = ?, lease_until = ?, last_error = ?
+             WHERE job_id = ?
+            """,
+            (
+                job.cart_id, _iso(job.fire_at), job.stage, job.cycle,
+                job.idempotency_key, job.status.value, job.attempts,
+                _iso(job.lease_until), job.last_error, job.job_id,
+            ),
+        )
+        self._conn.commit()
 
     def get(self, job_id: str) -> Optional[NotificationJob]:
         r = self._conn.execute(
@@ -210,6 +273,13 @@ class SqliteJobStore:
         rows = self._conn.execute(
             "SELECT * FROM notification_jobs WHERE cart_id = ? AND status = ?",
             (cart_id, JobStatus.PENDING.value),
+        ).fetchall()
+        return [self._row_to_job(r) for r in rows]
+
+    def dead_jobs(self) -> list[NotificationJob]:
+        rows = self._conn.execute(
+            "SELECT * FROM notification_jobs WHERE status = ?",
+            (JobStatus.DEAD.value,),
         ).fetchall()
         return [self._row_to_job(r) for r in rows]
 

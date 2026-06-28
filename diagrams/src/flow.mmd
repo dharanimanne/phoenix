@@ -1,29 +1,44 @@
-%% Flow diagram — the abandonment -> schedule -> dispatch decision flow.
+%% Flow diagram — eligibility-first scheduling and trigger-time dispatch decisions.
 %% Source of truth for diagrams/flow_diagram.png. Edit here, then run src/render.sh.
-flowchart TD
+flowchart TB
   classDef step fill:#d6e8fb,stroke:#4a90d9,color:#222;
   classDef decision fill:#fde6c4,stroke:#d9a441,color:#222;
   classDef stop fill:#f8d7da,stroke:#c25b66,color:#222;
   classDef done fill:#d7ead0,stroke:#6aa84f,color:#222;
 
-  A([Cart activity]):::done --> B["Arm / debounce check<br/>at last_activity + X"]:::step
-  B -- "when due" --> C{"Idle >= X ?<br/>re-validate live"}:::decision
-  C -- no --> D["Reschedule to<br/>last_activity + X"]:::step
-  D -.-> C
-  C -- yes --> E["Mark ABANDONED<br/>emit CartAbandoned"]:::step
-  E --> F{"In holdout ?"}:::decision
-  F -- yes --> G["No send (control)<br/>count as eligible"]:::stop
-  F -- no --> H{"Reachable on<br/>a channel ?"}:::decision
-  H -- no --> I["No send<br/>hand to retargeting"]:::stop
-  H -- yes --> J["Schedule N triggers<br/>(minimal jobs, timing bound)"]:::step
-  J -- "when due" --> K["Claim trigger (lease)"]:::step
-  K --> L{"Should fire ?<br/>(suppression)"}:::decision
-  L -- no --> M["SKIP<br/>purchased / stale-cycle<br/>cap / cool-down / opt-out"]:::stop
-  L -- yes --> N["Resolve variant -><br/>channel -> content"]:::step
-  N --> O["Publish to provider<br/>(mock send)"]:::step
-  O --> P{"Publish ok ?"}:::decision
-  P -- yes --> Q["Mark FIRED<br/>record outcome"]:::done
-  P -- no --> R{"attempts < max ?"}:::decision
-  R -- yes --> S["Retry w/ backoff<br/>(-> pending)"]:::step
-  R -- no --> T["DEAD -> DLQ<br/>(replayable)"]:::stop
-  S -.-> K
+  subgraph SCHED[Schedule path]
+    direction LR
+    A([Cart activity]):::done --> B["At last_activity + X<br/>revalidate current cart"]:::step
+    B --> C{"Still idle with<br/>items and unpurchased?"}:::decision
+    C -- no --> A
+    C -- yes --> D["Mark ABANDONED<br/>increment cycle"]:::step
+    D --> E{"Reachable + consented<br/>+ jurisdiction allowed?"}:::decision
+    E -- no --> F["Exclude from experiment<br/>record reason"]:::stop
+    E -- yes --> G["Assign + log holdout"]:::step
+    G --> H{"Holdout?"}:::decision
+    H -- yes --> I["No notification<br/>control outcome only"]:::stop
+    H -- no --> J["Bind timing + jitter<br/>batch INSERT unique jobs"]:::step
+  end
+
+  subgraph DISPATCH[Trigger path]
+    direction LR
+    K["Claim due job<br/>under lease"]:::step --> L{"Live suppression and<br/>successful-send check"}:::decision
+    L -- no --> M["SKIP<br/>purchase / stale cycle / caps / opt-out"]:::stop
+    L -- yes --> N["Resolve content + eligible channel<br/>render current cart"]:::step
+    N --> O{"Fresh version and policy<br/>still allow send?"}:::decision
+    O -- no --> M
+    O -- yes --> P{"Channel tick budget<br/>available?"}:::decision
+    P -- no --> Q["Release lease<br/>defer to next tick"]:::step
+    Q -.-> K
+    P -- yes --> R["Publish with<br/>idempotency key"]:::step
+    R --> T{"Provider result"}:::decision
+    T -- success --> U["Mark FIRED<br/>record send + metrics"]:::done
+    T -- transient --> V{"Attempts remain?"}:::decision
+    V -- yes --> W["Exponential backoff<br/>release lease"]:::step
+    W -.-> K
+    V -- no --> X["DEAD / DLQ"]:::stop
+    T -- permanent --> X
+    X -- controlled replay --> K
+  end
+
+  J -- when due --> K

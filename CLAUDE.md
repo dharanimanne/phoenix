@@ -39,9 +39,9 @@ cart_recovery/
   config.py          RecoveryConfig — all tunables
   runtime.py         composition root + tick()
   core/              domain data: models.py (entities/enums), events.py
-  infrastructure/    swappable seams: clock, event_bus, job_store, channels
+  infrastructure/    swappable seams: clock, event_bus, job_store, cart_store, guardrails_store, channels
   pipeline/          event-flow stages: cart_service, detector, scheduler, dispatcher
-  support/           trigger-time services: suppression, personalization, experimentation, metrics
+  support/           trigger-time services: eligibility, suppression, personalization, experimentation, metrics
 ```
 
 Public API: `from cart_recovery import RecoveryConfig, Runtime`. The domain models live at
@@ -66,10 +66,14 @@ consulting `SuppressionEngine`, `PersonalizationEngine`, `ExperimentRegistry`, a
 
 ### Infrastructure seams (protocol + in-memory impl)
 
-`Clock`, `EventBus`, `JobStore` (plus `SqliteJobStore`), and `NotificationChannel` are
-interfaces whose in-memory implementations are swapped for durable infrastructure in
-production without changing the logic. When adding behaviour, prefer extending these
-protocols over reaching around them.
+`Clock`, `EventBus`, `JobStore` (plus `SqliteJobStore`), `CartStore` (plus
+`SqliteCartStore`), `GuardrailsStore` (plus `SqliteGuardrailsStore`), and
+`NotificationChannel` are interfaces whose in-memory implementations are swapped for
+durable infrastructure in production without changing the logic. When adding behaviour,
+prefer extending these protocols over reaching around them. `CartService` writes cart
+state through the `CartStore` and `Guardrails` writes consent/opt-out/frequency through the
+`GuardrailsStore`, so authoritative recovery state (not just jobs) survives a restart —
+`tests/test_durable_recovery.py` restarts the whole `Runtime` and fires a scheduled job.
 
 ### Invariants to preserve
 
@@ -89,7 +93,19 @@ These are the load-bearing rules of the dispatcher — do not break them:
 - **Leasing.** `claim_due(now)` leases a job so two workers can't run it at once (the
   in-process analogue of `SELECT … FOR UPDATE SKIP LOCKED`).
 - **Re-abandonment** is tracked with a `cycle` counter; stale-cycle jobs are suppressed.
-  Idempotency keys have the shape `"{cart}:{cycle}:{stage}"`.
+  Idempotency keys have the shape `"{cart}:{cycle}:{stage}"`. Scheduling is idempotent on
+  that key (the store dedups), so a replayed `CartAbandonedEvent` creates no duplicate jobs.
+- **Eligibility before randomisation.** `EligibilityEngine` (consent + reachability +
+  jurisdiction) gates a cart *before* the scheduler assigns it an arm or counts it in the
+  eligible-abandoned denominator. A contact handle is reachability, not consent — only a
+  `Guardrails` grant makes a channel sendable. Consent is re-checked at dispatch.
+- **Stable experiment subject.** IDENTITY experiments divert on `cart.subject_id`, pinned
+  at creation and preserved across guest→known promotion, so stitching never re-buckets a
+  shopper. Outcomes are attributed by joining the stored `ExposureLog` assignment, not by
+  recomputing from live config.
+- **Per-job isolation.** The dispatcher processes each claimed job in its own try/except:
+  a raised send dead-letters (permanent) or retries (transient) that one job without
+  aborting the batch. DEAD jobs are replayable via `Runtime.replay_dead`.
 
 ## Conventions
 

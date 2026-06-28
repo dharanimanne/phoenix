@@ -109,10 +109,22 @@ class Cart:
     # Optimistic-concurrency token, bumped on every mutation (purchase-race detection).
     version: int = 0
 
+    # Canonical experimentation subject — the diversion key for IDENTITY experiments.
+    # Pinned once (to the initial identity ref) and deliberately NOT changed when a guest
+    # cart is promoted to a known user, so identity stitching never re-buckets the shopper
+    # between holdout and treatment. Defaults to the identity ref in __post_init__.
+    subject_id: str = ""
+
     # Cool-down / frequency-cap bookkeeping; persists across cycles on purpose.
     last_notified_at: Optional[datetime] = None
     last_notified_cycle: int = 0
     notifications_sent_this_cycle: int = 0
+
+    def __post_init__(self) -> None:
+        # Seed the experimentation subject from the cart's first identity. Stays fixed
+        # thereafter (see `subject_id`), even across guest -> known promotion.
+        if not self.subject_id:
+            self.subject_id = self.identity.ref
 
     # --- derived helpers (used by personalization / suppression) --- #
     @property
