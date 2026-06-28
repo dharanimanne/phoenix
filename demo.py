@@ -6,6 +6,7 @@ Holdout is disabled here so every journey is visible; the holdout mechanism and 
 incremental-recovery metric are exercised in the test-suite. Nothing is actually sent —
 each line marked [WOULD SEND] is the mock channel showing what it *would* dispatch.
 """
+
 from __future__ import annotations
 
 import logging
@@ -45,11 +46,13 @@ def main() -> None:
     experiments = {
         HOLDOUT: build_holdout_experiment(config),
         TIMING: Experiment(
-            TIMING, DiversionUnit.IDENTITY,
+            TIMING,
+            DiversionUnit.IDENTITY,
             (Arm("standard", 100, config.reminder_offsets),),
         ),
         CONTENT: Experiment(
-            CONTENT, DiversionUnit.IDENTITY,
+            CONTENT,
+            DiversionUnit.IDENTITY,
             (Arm("control", 100, ContentPayload("control", order)),),
         ),
     }
@@ -62,9 +65,11 @@ def main() -> None:
 
     banner("T+0   Customers build their carts")
     rt.users.ensure(
-        "user-maya", IdentityKind.KNOWN,
-        ContactInfo(email="maya@example.com", push_token="tok-maya",
-                       first_name="Maya", currency="USD"),
+        "user-maya",
+        IdentityKind.KNOWN,
+        ContactInfo(
+            email="maya@example.com", push_token="tok-maya", first_name="Maya", currency="USD"
+        ),
     )
     carts.create_cart("cart-maya", "user-maya")
     carts.add_item("cart-maya", CartItem("COAT-1", "Alpaca Coat", 1, Decimal("320.00")))
@@ -75,7 +80,8 @@ def main() -> None:
     print("  cart-maya  : known shopper (email + push, consented) — Alpaca Coat + 2 Silk Scarf")
 
     rt.users.ensure(
-        "device-77", IdentityKind.GUEST,
+        "device-77",
+        IdentityKind.GUEST,
         ContactInfo(email="guest@example.com", currency="USD"),
     )
     carts.create_cart("cart-guest", "device-77")
@@ -84,7 +90,8 @@ def main() -> None:
     print("  cart-guest : guest, email only (consented) — 4 Stoneware Mug")
 
     rt.users.ensure(
-        "user-quick", IdentityKind.KNOWN,
+        "user-quick",
+        IdentityKind.KNOWN,
         ContactInfo(email="quick@example.com", first_name="Lee"),
     )
     carts.create_cart("cart-quick", "user-quick")

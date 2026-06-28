@@ -4,6 +4,7 @@ Load-bearing: "abandoned" is a *derived* status (set by the detector, never the
 frontend); `Cart.version` guards the purchase-time race and `cycle` tracks re-abandonment;
 `NotificationJob` is deliberately minimal so variant/content can be resolved late.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -21,22 +22,22 @@ class Channel(str, Enum):
 
 class CartStatus(str, Enum):
     ACTIVE = "active"
-    ABANDONED = "abandoned"       # derived by the AbandonmentDetector
-    RECOVERED = "recovered"       # purchased after having been abandoned (a win)
-    PURCHASED = "purchased"       # purchased while active (also suppresses any jobs)
+    ABANDONED = "abandoned"  # derived by the AbandonmentDetector
+    RECOVERED = "recovered"  # purchased after having been abandoned (a win)
+    PURCHASED = "purchased"  # purchased while active (also suppresses any jobs)
 
 
 class JobStatus(str, Enum):
     PENDING = "pending"
     FIRED = "fired"
-    SKIPPED = "skipped"           # should-fire check said no (suppressed/duplicate)
-    CANCELLED = "cancelled"       # proactively torn down (e.g. on purchase)
-    DEAD = "dead"                 # exhausted retries -> dead-letter queue
+    SKIPPED = "skipped"  # should-fire check said no (suppressed/duplicate)
+    CANCELLED = "cancelled"  # proactively torn down (e.g. on purchase)
+    DEAD = "dead"  # exhausted retries -> dead-letter queue
 
 
 class IdentityKind(str, Enum):
-    KNOWN = "known"               # resolved to a user account
-    GUEST = "guest"               # anonymous device/session
+    KNOWN = "known"  # resolved to a user account
+    GUEST = "guest"  # anonymous device/session
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class ContactInfo:
     first-class — the scheduler only schedules, and the dispatcher only fires, on channels
     with a handle. A frozen value object owned by the `User` (a stable, cross-cart profile)
     and replaced wholesale, never mutated in place; not duplicated per cart."""
+
     email: Optional[str] = None
     phone: Optional[str] = None
     push_token: Optional[str] = None
@@ -84,10 +86,11 @@ class User:
     bucketing AND consent/frequency state survive identity stitching. This is what closes
     the gap where a promotion used to reset a shopper's caps and drop their opt-out.
     """
+
     user_id: str
     kind: IdentityKind
     contact: ContactInfo
-    account_ref: Optional[str] = None     # known-account id captured at promotion (audit)
+    account_ref: Optional[str] = None  # known-account id captured at promotion (audit)
     # Affirmative marketing consent, per channel. A contact *handle* is reachability, NOT
     # permission — only a recorded grant here makes a channel sendable.
     opted_out: bool = False
@@ -172,22 +175,23 @@ def cart_attributes(cart: Cart, user: User) -> dict[str, Any]:
     region is a dedicated field (see `ContactInfo.country`), not parsed out of the locale.
     """
     return {
-        "language": user.contact.locale.split("-")[0].lower(),     # 'en-US' -> 'en'
-        "country": user.contact.country,                           # explicit, e.g. 'US'
-        "identity_kind": user.kind.value,                          # 'known' | 'guest'
-        "cart_value": cart.total,                                  # Decimal
+        "language": user.contact.locale.split("-")[0].lower(),  # 'en-US' -> 'en'
+        "country": user.contact.country,  # explicit, e.g. 'US'
+        "identity_kind": user.kind.value,  # 'known' | 'guest'
+        "cart_value": cart.total,  # Decimal
     }
 
 
 @dataclass
 class NotificationJob:
     """A persisted, time-indexed trigger. Minimal by design (see module docstring)."""
+
     job_id: str
     cart_id: str
     fire_at: datetime
-    stage: int                       # index into the reminder journey (0, 1, 2, ...)
-    cycle: int                       # abandonment cycle this job belongs to
-    idempotency_key: str             # f"{cart_id}:{cycle}:{stage}" — once-only guarantee
+    stage: int  # index into the reminder journey (0, 1, 2, ...)
+    cycle: int  # abandonment cycle this job belongs to
+    idempotency_key: str  # f"{cart_id}:{cycle}:{stage}" — once-only guarantee
     status: JobStatus = JobStatus.PENDING
     attempts: int = 0
     lease_until: Optional[datetime] = None

@@ -6,6 +6,7 @@ into the void (its cart, consent, and frequency state were gone) and was suppres
 (consent / opt-out / daily sends) are persisted too, so a brand-new Runtime over the same
 files rehydrates everything the dispatcher needs and the reminder actually goes out.
 """
+
 from __future__ import annotations
 
 import os
@@ -15,8 +16,8 @@ from datetime import timedelta
 
 from cart_recovery import RecoveryConfig, Runtime
 from cart_recovery.infrastructure.cart_store import SqliteCartStore
-from cart_recovery.infrastructure.user_store import SqliteUserStore
 from cart_recovery.infrastructure.job_store import SqliteJobStore
+from cart_recovery.infrastructure.user_store import SqliteUserStore
 from tests._support import add_known_cart, single_variant_experiments
 
 
@@ -57,11 +58,11 @@ class DurableRecoveryTests(unittest.TestCase):
 
         # Full restart: brand-new Runtime over the same files. Nothing carried in memory.
         rt2 = self._runtime()
-        self.assertIsNotNone(rt2.carts.get("c1"))           # cart rehydrated
+        self.assertIsNotNone(rt2.carts.get("c1"))  # cart rehydrated
         self.assertTrue(rt2.eligibility.eligible_channels(rt2.carts.get("c1")))  # consent too
 
-        rt2.advance_to(anchor + timedelta(minutes=30))      # first reminder due
-        self.assertEqual(len(rt2.dispatcher.outbox), 1)     # it actually fired
+        rt2.advance_to(anchor + timedelta(minutes=30))  # first reminder due
+        self.assertEqual(len(rt2.dispatcher.outbox), 1)  # it actually fired
         self.assertEqual(rt2.metrics.skipped.get("cart_missing", 0), 0)
 
     def test_consent_revocation_survives_restart(self) -> None:

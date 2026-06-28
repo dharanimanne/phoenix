@@ -3,6 +3,7 @@
 Every value a reviewer might want to challenge ("why 30 minutes?") lives here as an
 explicit, named assumption rather than a magic number buried in logic.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

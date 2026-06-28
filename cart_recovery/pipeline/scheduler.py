@@ -5,6 +5,7 @@ Respects the holdout, only schedules contactable carts, and places each job at
 channel/content/variant are resolved late by the dispatcher, so creative/channel
 experiments change without rescheduling.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -13,12 +14,13 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
-from cart_recovery.pipeline.cart_service import CartService
 from cart_recovery.config import RecoveryConfig
-from cart_recovery.core.models import NotificationJob
-from cart_recovery.infrastructure.event_bus import EventBus
 from cart_recovery.core.events import CartAbandonedEvent
-from cart_recovery.core.models import Cart
+from cart_recovery.core.models import Cart, NotificationJob
+from cart_recovery.infrastructure.event_bus import EventBus
+from cart_recovery.infrastructure.job_store import JobStore
+from cart_recovery.pipeline.cart_service import CartService
+from cart_recovery.support.eligibility import EligibilityEngine, Ineligibility
 from cart_recovery.support.experimentation import (
     HOLDOUT,
     TIMING,
@@ -27,8 +29,6 @@ from cart_recovery.support.experimentation import (
     ExposureLog,
     record_exposure,
 )
-from cart_recovery.infrastructure.job_store import JobStore
-from cart_recovery.support.eligibility import EligibilityEngine, Ineligibility
 from cart_recovery.support.metrics import MetricsCollector
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,9 @@ class NotificationScheduler:
             self._metrics.record_scheduled()
         logger.info(
             "scheduled %d trigger(s) for cart %s (timing=%s)",
-            scheduled, cart.cart_id, timing_label,
+            scheduled,
+            cart.cart_id,
+            timing_label,
         )
 
     # -- phases ------------------------------------------------------------- #
@@ -128,9 +130,7 @@ class NotificationScheduler:
             self._metrics.record_unreachable()
         else:
             self._metrics.record_ineligible()
-        logger.warning(
-            "cart %s ineligible (%s) — not scheduling", cart.cart_id, reason.value
-        )
+        logger.warning("cart %s ineligible (%s) — not scheduling", cart.cart_id, reason.value)
         return False
 
     def _holdout_decision(self, cart: Cart, event: CartAbandonedEvent) -> bool:
@@ -163,7 +163,9 @@ class NotificationScheduler:
         for stage, offset in enumerate(offsets):
             idempotency_key = f"{cart.cart_id}:{event.cycle}:{stage}"
             fire_at = (
-                event.abandoned_at + offset + self._config.jitter
+                event.abandoned_at
+                + offset
+                + self._config.jitter
                 + self._jitter_for(idempotency_key)
             )
             jobs.append(
@@ -178,13 +180,16 @@ class NotificationScheduler:
             )
         return jobs
 
-    def _expose(
-        self, cart: Cart, experiment_name: str, arm: Arm, at: datetime
-    ) -> None:
+    def _expose(self, cart: Cart, experiment_name: str, arm: Arm, at: datetime) -> None:
         """Pin a schedule-time arm assignment to both the exposure lineage and the aggregate
         roll-up (decision_point='schedule')."""
         record_exposure(
-            self._exposures, self._metrics, self._experiments,
-            cart=cart, experiment=experiment_name, arm=arm,
-            at=at, decision_point="schedule",
+            self._exposures,
+            self._metrics,
+            self._experiments,
+            cart=cart,
+            experiment=experiment_name,
+            arm=arm,
+            at=at,
+            decision_point="schedule",
         )

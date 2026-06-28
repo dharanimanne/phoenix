@@ -5,12 +5,14 @@ from the profile, language from locale, known-vs-guest, cart value). A cart outs
 audience is *not enrolled* —
 ``assign`` returns None and the caller falls back to system-default behavior.
 """
+
 from __future__ import annotations
 
 import unittest
 from datetime import timedelta
 from decimal import Decimal
 
+from cart_recovery import Runtime
 from cart_recovery.config import RecoveryConfig
 from cart_recovery.core.models import (
     CartItem,
@@ -18,7 +20,6 @@ from cart_recovery.core.models import (
     ContactInfo,
     IdentityKind,
 )
-from cart_recovery import Runtime
 from cart_recovery.support.experimentation import (
     CONTENT,
     HOLDOUT,
@@ -57,9 +58,7 @@ def _targeted_experiment() -> Experiment[str]:
 class TargetingIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.rt = build_runtime()
-        self.registry = ExperimentRegistry(
-            {"promo": _targeted_experiment()}, self.rt.users
-        )
+        self.registry = ExperimentRegistry({"promo": _targeted_experiment()}, self.rt.users)
         self.exp = self.registry.get("promo")
 
     def _make_cart(
@@ -71,9 +70,7 @@ class TargetingIntegrationTests(unittest.TestCase):
         price: str = "180.00",
     ):
         user_id = f"ref-{cart_id}"
-        self.rt.users.ensure(
-            user_id, kind, ContactInfo(email="x@example.com", country=country)
-        )
+        self.rt.users.ensure(user_id, kind, ContactInfo(email="x@example.com", country=country))
         self.rt.carts.create_cart(cart_id, user_id)
         self.rt.carts.add_item(cart_id, CartItem("SKU", "Thing", 1, Decimal(price)))
         return self.rt.carts.get(cart_id)
@@ -111,12 +108,8 @@ class TargetingIntegrationTests(unittest.TestCase):
 
 class ConditionalTimingCatalogTests(unittest.TestCase):
     def test_default_timing_is_conditional_on_high_value_known(self) -> None:
-        exp = build_default_experiments(RecoveryConfig(high_value_threshold=Decimal("150")))[
-            TIMING
-        ]
-        self.assertTrue(
-            exp.eligible({"identity_kind": "known", "cart_value": Decimal("410")})
-        )
+        exp = build_default_experiments(RecoveryConfig(high_value_threshold=Decimal("150")))[TIMING]
+        self.assertTrue(exp.eligible({"identity_kind": "known", "cart_value": Decimal("410")}))
         self.assertFalse(  # guests excluded even when valuable
             exp.eligible({"identity_kind": "guest", "cart_value": Decimal("410")})
         )
@@ -130,9 +123,7 @@ class ConditionalTimingCatalogTests(unittest.TestCase):
 
     def test_threshold_comes_from_config(self) -> None:
         exp = build_timing_experiment(RecoveryConfig(high_value_threshold=Decimal("500")))
-        self.assertFalse(
-            exp.eligible({"identity_kind": "known", "cart_value": Decimal("410")})
-        )
+        self.assertFalse(exp.eligible({"identity_kind": "known", "cart_value": Decimal("410")}))
 
 
 class ConditionalTimingSchedulingTests(unittest.TestCase):
@@ -147,7 +138,8 @@ class ConditionalTimingSchedulingTests(unittest.TestCase):
                 HOLDOUT: build_holdout_experiment(config),
                 TIMING: build_timing_experiment(config),
                 CONTENT: Experiment(
-                    CONTENT, DiversionUnit.IDENTITY,
+                    CONTENT,
+                    DiversionUnit.IDENTITY,
                     (Arm("control", 100, ContentPayload("control", order)),),
                 ),
             },
@@ -156,7 +148,8 @@ class ConditionalTimingSchedulingTests(unittest.TestCase):
     def _add_cart(self, rt, cart_id, *, kind, price):
         user_id = f"ref-{cart_id}"
         rt.users.ensure(
-            user_id, kind,
+            user_id,
+            kind,
             ContactInfo(email="x@example.com", first_name="Sam", locale="en-US"),
         )
         rt.carts.create_cart(cart_id, user_id)

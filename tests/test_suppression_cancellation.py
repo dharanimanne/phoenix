@@ -1,6 +1,7 @@
 """Suppression / cancellation: purchases cancel future triggers, a purchase race is
 caught at trigger time, re-abandonment doesn't immediately restart, and per-cycle caps
 hold."""
+
 from __future__ import annotations
 
 import unittest
@@ -22,9 +23,7 @@ class SuppressionTests(unittest.TestCase):
         anchor = self._abandon(rt).abandoned_at
         rt.carts.purchase("c1")  # before any stage fires
 
-        self.assertTrue(
-            all(j.status is JobStatus.CANCELLED for j in rt.job_store.all_jobs())
-        )
+        self.assertTrue(all(j.status is JobStatus.CANCELLED for j in rt.job_store.all_jobs()))
         rt.advance_to(anchor + timedelta(hours=24))
         self.assertEqual(rt.dispatcher.outbox, [])
         self.assertEqual(rt.metrics.recovered_treated, 1)
@@ -45,13 +44,13 @@ class SuppressionTests(unittest.TestCase):
     def test_reabandonment_cooldown_blocks_immediate_restart(self) -> None:
         rt = build_runtime(offsets=(timedelta(minutes=30),))  # single-stage journey
         add_known_cart(rt)
-        rt.advance(timedelta(minutes=16))                      # abandoned, cycle 1
+        rt.advance(timedelta(minutes=16))  # abandoned, cycle 1
         cart = rt.carts.get("c1")
         rt.advance_to(cart.abandoned_at + timedelta(minutes=30))  # stage 0 fires
         self.assertEqual(len(rt.dispatcher.outbox), 1)
 
         rt.carts.add_item("c1", CartItem("SKU2", "Scarf", 1, Decimal("40.00")))  # resume
-        rt.advance(timedelta(minutes=16))                      # re-abandoned, cycle 2
+        rt.advance(timedelta(minutes=16))  # re-abandoned, cycle 2
         cart = rt.carts.get("c1")
         self.assertEqual(cart.cycle, 2)
 

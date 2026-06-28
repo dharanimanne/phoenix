@@ -6,6 +6,7 @@ user could both read headroom and both send. ``UserService.reserve_send`` folds 
 re-check and the commit into one atomic step, so the slot can only be won once; a failed
 publish rolls it back via ``release_send``.
 """
+
 from __future__ import annotations
 
 import threading
@@ -92,7 +93,9 @@ class ConcurrentReservationTests(unittest.TestCase):
         inner = InMemoryUserStore()
         inner.upsert(
             User(
-                user_id="u1", kind=IdentityKind.KNOWN, contact=ContactInfo(),
+                user_id="u1",
+                kind=IdentityKind.KNOWN,
+                contact=ContactInfo(),
                 daily_sends=_RendezvousDict(),
             )
         )

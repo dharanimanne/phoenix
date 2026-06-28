@@ -4,6 +4,7 @@ Scheduling is idempotent on the job's ``idempotency_key`` (``{cart}:{cycle}:{sta
 a re-published ``CartAbandonedEvent`` is a no-op, whether the prior jobs are still
 PENDING or have already fired.
 """
+
 from __future__ import annotations
 
 import os

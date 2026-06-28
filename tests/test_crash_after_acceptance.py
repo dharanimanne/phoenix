@@ -6,6 +6,7 @@ the *already-delivered* job back to PENDING, and a retry sent it again. Now, onc
 accepts, FIRED is terminal: the remaining bookkeeping runs best-effort behind a guard, and the
 retry path refuses to revert a FIRED job, so an interrupted post-send never double-sends.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -36,8 +37,7 @@ class CrashAfterAcceptanceTests(unittest.TestCase):
         fired = [j for j in rt.job_store.all_jobs() if j.status is JobStatus.FIRED]
         self.assertEqual(len(fired), 1)
         self.assertEqual(
-            [j for j in rt.job_store.all_jobs()
-             if j.stage == 0 and j.status is JobStatus.PENDING],
+            [j for j in rt.job_store.all_jobs() if j.stage == 0 and j.status is JobStatus.PENDING],
             [],
         )
 

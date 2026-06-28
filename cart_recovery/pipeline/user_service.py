@@ -6,6 +6,7 @@ it manages is now keyed on the stable ``user_id`` (not the mutable identity ref)
 guest -> known promotion preserves consent, opt-out, and frequency/fatigue counters instead
 of silently resetting them. Every mutation writes through the ``UserStore``.
 """
+
 from __future__ import annotations
 
 import threading
@@ -42,9 +43,7 @@ class UserService:  # structurally implements core.ports.UserDirectory (read sur
         return user
 
     # ---- lifecycle ---- #
-    def ensure(
-        self, user_id: str, kind: IdentityKind, contact: ContactInfo
-    ) -> User:
+    def ensure(self, user_id: str, kind: IdentityKind, contact: ContactInfo) -> User:
         """Return the existing user (unchanged) or create one. The profile is the single
         source of truth, so a second cart for the same user does NOT clobber the first
         profile/consent/history."""
@@ -55,9 +54,7 @@ class UserService:  # structurally implements core.ports.UserDirectory (read sur
         self._store.upsert(user)
         return user
 
-    def promote(
-        self, user_id: str, account_ref: str, contact: ContactInfo | None = None
-    ) -> None:
+    def promote(self, user_id: str, account_ref: str, contact: ContactInfo | None = None) -> None:
         """Guest -> known promotion on login. The stable ``user_id`` is deliberately left
         unchanged — only ``kind`` flips and the resolved account id is recorded — so
         consent, opt-out, and frequency/fatigue state survive the stitch (the bug fix). In
@@ -171,9 +168,7 @@ class UserService:  # structurally implements core.ports.UserDirectory (read sur
             return 0
         return user.daily_sends.get(when.date(), 0)
 
-    def sends_in_window(
-        self, user_id: str, when: datetime, window: timedelta
-    ) -> int:
+    def sends_in_window(self, user_id: str, when: datetime, window: timedelta) -> int:
         """Sends to this user within ``window`` ending at ``when`` — the rolling fatigue
         signal (independent of calendar-day boundaries)."""
         user = self._store.get(user_id)

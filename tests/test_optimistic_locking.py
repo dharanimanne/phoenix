@@ -5,6 +5,7 @@ unconditional ``INSERT OR REPLACE`` — so a stale writer could clobber a newer 
 ``SqliteCartStore`` now does a compare-and-swap on ``version`` and raises ``ConcurrencyError``
 when the row has moved on under the writer.
 """
+
 from __future__ import annotations
 
 import os

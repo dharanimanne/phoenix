@@ -11,6 +11,7 @@ innermost layer both ``pipeline`` and ``support`` already depend on. ``UserServi
 satisfies it structurally, so the dependency arrow now points inward (support -> core)
 instead of outward (support -> pipeline).
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -30,6 +31,4 @@ class UserDirectory(Protocol):
 
     def sends_today(self, user_id: str, when: datetime) -> int: ...
 
-    def sends_in_window(
-        self, user_id: str, when: datetime, window: timedelta
-    ) -> int: ...
+    def sends_in_window(self, user_id: str, when: datetime, window: timedelta) -> int: ...

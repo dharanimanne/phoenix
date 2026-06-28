@@ -1,6 +1,7 @@
 """Spike smoothing: deterministic per-job jitter spreads a synchronized burst, and an
 optional per-channel tick budget throttles (delays, never drops) provider load.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -33,9 +34,7 @@ class JitterSpreadTests(unittest.TestCase):
             rt = build_runtime(jitter_window=timedelta(minutes=10))
             add_known_cart(rt, "c0", email="u0@example.com")
             rt.advance(timedelta(minutes=16))
-            return next(
-                j.fire_at for j in rt.job_store.pending_for_cart("c0") if j.stage == 0
-            )
+            return next(j.fire_at for j in rt.job_store.pending_for_cart("c0") if j.stage == 0)
 
         self.assertEqual(fire_at_for_c0(), fire_at_for_c0())
 

@@ -10,6 +10,7 @@ Same Protocol + (InMemory | Sqlite) shape as `CartStore`/`JobStore`. Written thr
 database; here SQLite stands in, and pointing a second instance at the same file simulates a
 process restart.
 """
+
 from __future__ import annotations
 
 import json
@@ -93,9 +94,7 @@ class SqliteUserStore:
         self._conn.commit()
 
     def get(self, user_id: str) -> Optional[User]:
-        r = self._conn.execute(
-            "SELECT data FROM users WHERE user_id = ?", (user_id,)
-        ).fetchone()
+        r = self._conn.execute("SELECT data FROM users WHERE user_id = ?", (user_id,)).fetchone()
         return _user_from_json(user_id, r["data"]) if r else None
 
     def upsert(self, user: User) -> None:

@@ -1,5 +1,6 @@
 """Persistence: scheduled triggers survive a process restart when backed by SQLite,
 satisfying the brief's 'persisted jobs/tasks' requirement."""
+
 from __future__ import annotations
 
 import os

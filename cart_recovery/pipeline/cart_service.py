@@ -3,21 +3,22 @@
 Every mutation bumps `version` and publishes an event (never calls other stages directly).
 "Abandoned" is set here only at the detector's request, never by the frontend.
 """
+
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Optional
 
-from cart_recovery.infrastructure.clock import Clock
+from cart_recovery.core.events import CartActivityEvent, CartEventKind, CartPurchasedEvent
 from cart_recovery.core.models import (
     Cart,
     CartItem,
     CartStatus,
 )
-from cart_recovery.pipeline.user_service import UserService
 from cart_recovery.infrastructure.cart_store import CartStore, InMemoryCartStore
+from cart_recovery.infrastructure.clock import Clock
 from cart_recovery.infrastructure.event_bus import EventBus
-from cart_recovery.core.events import CartActivityEvent, CartEventKind, CartPurchasedEvent
+from cart_recovery.pipeline.user_service import UserService
 
 
 class CartService:
@@ -92,11 +93,7 @@ class CartService:
         cart = self._require(cart_id)
         now = self._clock.now()
         # If the cart had been abandoned, this purchase is a recovery (a win).
-        cart.status = (
-            CartStatus.RECOVERED
-            if cart.cycle > 0
-            else CartStatus.PURCHASED
-        )
+        cart.status = CartStatus.RECOVERED if cart.cycle > 0 else CartStatus.PURCHASED
         cart.version += 1
         self._store.upsert(cart)
         self._bus.publish(CartPurchasedEvent(cart_id, now))
@@ -105,7 +102,7 @@ class CartService:
     def mark_abandoned(self, cart: Cart, abandoned_at: datetime) -> None:
         cart.status = CartStatus.ABANDONED
         cart.abandoned_at = abandoned_at
-        cart.cycle += 1                       # new recovery cycle
+        cart.cycle += 1  # new recovery cycle
         cart.notifications_sent_this_cycle = 0
         cart.version += 1
         self._store.upsert(cart)

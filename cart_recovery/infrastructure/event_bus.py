@@ -3,6 +3,7 @@
 In-memory and synchronous here for determinism; in production a durable broker (Kafka/SQS)
 provides fan-out, replay, and the buffer that absorbs spike back-pressure.
 """
+
 from __future__ import annotations
 
 from collections import defaultdict

@@ -5,6 +5,7 @@ per-assignment lineage). Surfaces the north-star:
 
 over the *eligible-abandoned* denominator, plus additive operational counters.
 """
+
 from __future__ import annotations
 
 from collections import Counter
@@ -30,21 +31,21 @@ class MetricsCollector:
     exposures: Counter = field(default_factory=Counter)
 
     # ---- guardrail metrics (customer-experience + spend) ---- #
-    opted_out: int = 0                       # marketing opt-outs recorded (rate vs. fired)
+    opted_out: int = 0  # marketing opt-outs recorded (rate vs. fired)
     notification_cost_total: Decimal = Decimal("0")  # summed per-send unit cost
     # Hard bounces — captured synchronously from the provider's send result (a permanent
     # delivery failure). Spam complaints and engagement are intentionally not modeled: they
     # only arrive asynchronously, which we've chosen to keep out of this design.
-    bounced: int = 0                         # hard bounces (undeliverable handle)
+    bounced: int = 0  # hard bounces (undeliverable handle)
 
     # Future work (deliberately out of scope here): spam-complaint rate, engagement-drop-from-
     # over-notification, and conversion-cannibalization all need an asynchronous feedback
     # channel and/or cohort isolation beyond these online counters.
 
     # ---- system-health metrics ---- #
-    cancelled_after_scheduling: int = 0      # jobs torn down post-schedule (e.g. purchase)
-    retries: int = 0                         # transient-failure re-attempts scheduled
-    transient_errors: int = 0                # transient send failures observed
+    cancelled_after_scheduling: int = 0  # jobs torn down post-schedule (e.g. purchase)
+    retries: int = 0  # transient-failure re-attempts scheduled
+    transient_errors: int = 0  # transient send failures observed
     # Dispatch queue lag: how late a job fires vs. its fire_at (seconds).
     lag_total_seconds: float = 0.0
     lag_max_seconds: float = 0.0
@@ -132,11 +133,7 @@ class MetricsCollector:
     def cancellation_rate(self) -> float:
         """Fraction of scheduled triggers torn down before firing — tunes the abandonment
         threshold (a high rate means we schedule too eagerly)."""
-        return (
-            self.cancelled_after_scheduling / self.scheduled
-            if self.scheduled
-            else 0.0
-        )
+        return self.cancelled_after_scheduling / self.scheduled if self.scheduled else 0.0
 
     @property
     def avg_lag_seconds(self) -> float:

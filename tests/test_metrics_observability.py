@@ -4,6 +4,7 @@ rate, dispatch lag) metrics are recorded as the pipeline runs.
 These are the signals an on-call/marketing owner watches: customer friction (opt-outs),
 spend (cost), and whether the scheduler is well-tuned (cancellation rate, lag).
 """
+
 from __future__ import annotations
 
 import unittest
@@ -27,7 +28,7 @@ class GuardrailMetricsTests(unittest.TestCase):
         cart = add_known_cart(rt, "c1")  # email-only handle
         rt.advance(timedelta(minutes=16))
         rt.advance_to(cart.abandoned_at + timedelta(minutes=30))  # stage 0
-        rt.advance_to(cart.abandoned_at + timedelta(hours=1))     # stage 1
+        rt.advance_to(cart.abandoned_at + timedelta(hours=1))  # stage 1
 
         self.assertEqual(len(rt.dispatcher.outbox), 2)
         expected = rt.config.channel_send_cost[Channel.EMAIL] * 2
@@ -39,10 +40,10 @@ class SystemHealthMetricsTests(unittest.TestCase):
     def test_purchase_cancellation_is_counted(self) -> None:
         rt = build_runtime()
         add_known_cart(rt, "c1")
-        rt.advance(timedelta(minutes=16))   # abandon + schedule 3 reminders
+        rt.advance(timedelta(minutes=16))  # abandon + schedule 3 reminders
         self.assertEqual(rt.metrics.scheduled, 3)
 
-        rt.carts.purchase("c1")             # tears down the 3 pending triggers
+        rt.carts.purchase("c1")  # tears down the 3 pending triggers
         self.assertEqual(rt.metrics.cancelled_after_scheduling, 3)
         self.assertEqual(rt.metrics.cancellation_rate, 1.0)
 

@@ -3,6 +3,7 @@
 A duplicate purchase event must not inflate the recovery numerator. Content is resolved at
 each trigger, so every successfully sent stage records its own decision.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -25,7 +26,7 @@ class OutcomeIdempotencyTests(unittest.TestCase):
         rt = build_runtime(holdout_percent=0)
         add_known_cart(rt, "c1")
         rt.advance(timedelta(minutes=16))  # abandon
-        rt.carts.purchase("c1")            # recovery (publishes one event)
+        rt.carts.purchase("c1")  # recovery (publishes one event)
         self.assertEqual(rt.metrics.recovered_treated, 1)
 
         # Replay the purchase outcome.

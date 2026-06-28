@@ -3,6 +3,7 @@
 Each persisted store (`job_store`, `cart_store`, `user_store`) maps optional datetimes to
 nullable TEXT columns the same way; this is that single definition.
 """
+
 from __future__ import annotations
 
 from datetime import datetime

@@ -6,6 +6,7 @@ Public surface:
   * exposure  — ``ExposureLog`` (append-only per-assignment lineage, written by callers)
   * catalog   — ``ContentPayload`` and the default cart-recovery experiments
 """
+
 from cart_recovery.support.experimentation.catalog import (
     CONTENT,
     HOLDOUT,
@@ -17,6 +18,11 @@ from cart_recovery.support.experimentation.catalog import (
     build_holdout_experiment,
     build_timing_experiment,
 )
+from cart_recovery.support.experimentation.exposure import (
+    Exposure,
+    ExposureLog,
+    record_exposure,
+)
 from cart_recovery.support.experimentation.framework import (
     EVERYONE,
     Arm,
@@ -25,11 +31,6 @@ from cart_recovery.support.experimentation.framework import (
     Experiment,
     Operator,
     Rule,
-)
-from cart_recovery.support.experimentation.exposure import (
-    Exposure,
-    ExposureLog,
-    record_exposure,
 )
 from cart_recovery.support.experimentation.registry import ExperimentRegistry
 

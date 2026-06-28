@@ -5,6 +5,7 @@ Schedule-time records capture enrollment; trigger-time content records are appen
 after a successful mock send and are keyed per stage. They are decision/delivery telemetry,
 not proof that a customer read a message. The companion keeps them in memory.
 """
+
 from __future__ import annotations
 
 from collections import Counter
@@ -22,13 +23,13 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class Exposure:
     cart_id: str
-    user_id: str               # the IDENTITY diversion key — stable across a shopper's carts
+    user_id: str  # the IDENTITY diversion key — stable across a shopper's carts
     experiment: str
     arm: str
     at: datetime
     experiment_version: str = ""  # explicit experiment version at decision time
-    cycle: int = 0                # abandonment cycle the assignment was made for
-    decision_point: str = ""      # 'schedule' or 'trigger:<stage>'
+    cycle: int = 0  # abandonment cycle the assignment was made for
+    decision_point: str = ""  # 'schedule' or 'trigger:<stage>'
 
 
 @dataclass
@@ -58,8 +59,14 @@ class ExposureLog:
         self._seen.add(unit)
         self.records.append(
             Exposure(
-                cart_id, user_id, experiment, arm, at,
-                experiment_version, cycle, decision_point,
+                cart_id,
+                user_id,
+                experiment,
+                arm,
+                at,
+                experiment_version,
+                cycle,
+                decision_point,
             )
         )
         return True

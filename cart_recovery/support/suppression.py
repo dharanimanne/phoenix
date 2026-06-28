@@ -9,6 +9,7 @@ Consent/opt-out/frequency are no longer per-identity guardrails — they are pro
 owning ``User`` (looked up by the cart's stable ``user_id``), so a guest -> known promotion
 can't reset a cap or drop an opt-out.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -33,7 +34,8 @@ class SuppressionEngine:
     def evaluate(
         self, cart: Cart | None, job: NotificationJob, now: datetime
     ) -> SuppressionDecision:
-        no = lambda reason: SuppressionDecision(False, reason)
+        def no(reason: str) -> SuppressionDecision:
+            return SuppressionDecision(False, reason)
 
         if cart is None:
             return no("cart_missing")
@@ -73,18 +75,13 @@ class SuppressionEngine:
             return no("cooldown")
 
         # Cross-cart per-day cap on the stable user (survives guest -> known promotion).
-        if (
-            self._users.sends_today(cart.user_id, now)
-            >= self._config.max_messages_per_user_per_day
-        ):
+        if self._users.sends_today(cart.user_id, now) >= self._config.max_messages_per_user_per_day:
             return no("freq_cap_daily")
 
         # Cross-cart rolling-window fatigue cap — the real "stop hammering this person"
         # control, independent of calendar-day boundaries.
         if (
-            self._users.sends_in_window(
-                cart.user_id, now, self._config.user_fatigue_window
-            )
+            self._users.sends_in_window(cart.user_id, now, self._config.user_fatigue_window)
             >= self._config.max_messages_per_user_per_window
         ):
             return no("freq_cap_window")

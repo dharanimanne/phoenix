@@ -4,6 +4,7 @@ These exercise the assignment mechanics directly: weighted arm selection, determ
 re-derivation (the property the dispatcher relies on to resolve content at trigger time),
 weight validation, and independence between experiments.
 """
+
 from __future__ import annotations
 
 import unittest

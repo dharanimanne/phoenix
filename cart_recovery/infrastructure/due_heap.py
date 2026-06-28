@@ -9,6 +9,7 @@ caller re-validates each popped key against its own authoritative state — *laz
 invalidation* — so a stale entry (an old due time for a key that has since moved or gone) is
 simply skipped. This keeps the heap a pure accelerator with no cross-references to maintain.
 """
+
 from __future__ import annotations
 
 import heapq

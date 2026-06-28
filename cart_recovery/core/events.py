@@ -5,6 +5,7 @@ Keeping these as small frozen dataclasses makes the communication paths explicit
   Cart frontends ──CartPurchasedEvent─▶ AbandonmentDetector / Suppression / Metrics
   AbandonmentDetector ──CartAbandonedEvent──▶ NotificationScheduler
 """
+
 from __future__ import annotations
 
 import uuid
@@ -27,6 +28,7 @@ class CartEventKind(str, Enum):
 @dataclass(frozen=True)
 class CartActivityEvent:
     """Any meaningful cart mutation. The detector debounces these to (re)arm a check."""
+
     cart_id: str
     kind: CartEventKind
     occurred_at: datetime
@@ -45,7 +47,8 @@ class CartPurchasedEvent:
 @dataclass(frozen=True)
 class CartAbandonedEvent:
     """Derived signal emitted by the detector once X has elapsed with no activity."""
+
     cart_id: str
-    abandoned_at: datetime           # the anchor: last_activity + X
+    abandoned_at: datetime  # the anchor: last_activity + X
     cycle: int
     event_id: str = field(default_factory=_new_event_id)

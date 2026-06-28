@@ -3,23 +3,27 @@
 `tick()` (a) runs due abandonment checks and (b) fires due jobs. The injected clock makes
 the system reproducible — tests/demo advance time explicitly and assert what fires.
 """
+
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from cart_recovery.pipeline.cart_service import CartService
-from cart_recovery.pipeline.user_service import UserService
-from cart_recovery.infrastructure.cart_store import CartStore
-from cart_recovery.infrastructure.user_store import UserStore
-from cart_recovery.infrastructure.channels import default_channels
-from cart_recovery.infrastructure.clock import Clock, FakeClock
 from cart_recovery.config import RecoveryConfig
-from cart_recovery.pipeline.detector import AbandonmentDetector
-from cart_recovery.pipeline.dispatcher import NotificationDispatcher
-from cart_recovery.infrastructure.event_bus import InMemoryEventBus
 from cart_recovery.core.events import CartPurchasedEvent
 from cart_recovery.core.models import JobStatus
+from cart_recovery.infrastructure.cart_store import CartStore
+from cart_recovery.infrastructure.channels import default_channels
+from cart_recovery.infrastructure.clock import Clock, FakeClock
+from cart_recovery.infrastructure.event_bus import InMemoryEventBus
+from cart_recovery.infrastructure.job_store import InMemoryJobStore, JobStore
+from cart_recovery.infrastructure.user_store import UserStore
+from cart_recovery.pipeline.cart_service import CartService
+from cart_recovery.pipeline.detector import AbandonmentDetector
+from cart_recovery.pipeline.dispatcher import NotificationDispatcher
+from cart_recovery.pipeline.scheduler import NotificationScheduler
+from cart_recovery.pipeline.user_service import UserService
+from cart_recovery.support.eligibility import EligibilityEngine
 from cart_recovery.support.experimentation import (
     HOLDOUT,
     HOLDOUT_ARM_KEY,
@@ -28,11 +32,8 @@ from cart_recovery.support.experimentation import (
     ExposureLog,
     build_default_experiments,
 )
-from cart_recovery.infrastructure.job_store import InMemoryJobStore, JobStore
-from cart_recovery.support.eligibility import EligibilityEngine
 from cart_recovery.support.metrics import MetricsCollector
 from cart_recovery.support.personalization import PersonalizationEngine
-from cart_recovery.pipeline.scheduler import NotificationScheduler
 from cart_recovery.support.suppression import SuppressionEngine
 
 _DEFAULT_START = datetime(2025, 1, 1, 12, 0, tzinfo=timezone.utc)
@@ -73,16 +74,33 @@ class Runtime:
 
         # Components subscribe to the bus in their constructors.
         self.scheduler = NotificationScheduler(
-            self.bus, self.carts, self.job_store, self.experiments,
-            self.eligibility, self.config, self.metrics, self.exposures,
+            self.bus,
+            self.carts,
+            self.job_store,
+            self.experiments,
+            self.eligibility,
+            self.config,
+            self.metrics,
+            self.exposures,
         )
         self.detector = AbandonmentDetector(
-            self.bus, self.carts, self.config, self.clock,
+            self.bus,
+            self.carts,
+            self.config,
+            self.clock,
         )
         self.dispatcher = NotificationDispatcher(
-            self.carts, self.job_store, self.suppression, self.experiments,
-            self.personalization, self.channels, self.users,
-            self.eligibility, self.config, self.metrics, self.exposures,
+            self.carts,
+            self.job_store,
+            self.suppression,
+            self.experiments,
+            self.personalization,
+            self.channels,
+            self.users,
+            self.eligibility,
+            self.config,
+            self.metrics,
+            self.exposures,
         )
         self._wire_purchase_handling()
 
@@ -95,9 +113,7 @@ class Runtime:
             # suppression check remains the correctness guarantee if this is ever missed.
             # The count feeds the cancellation-rate health metric (high => we schedule too
             # eagerly and should tune the abandonment threshold).
-            cancelled = self.job_store.cancel_pending_for_cart(
-                event.cart_id, event.occurred_at
-            )
+            cancelled = self.job_store.cancel_pending_for_cart(event.cart_id, event.occurred_at)
             if cancelled:
                 self.metrics.record_cancelled(cancelled)
             # Attribution: a purchase on a cart that had been abandoned is a recovery.
@@ -112,9 +128,7 @@ class Runtime:
                 outcome_key = (cart.cart_id, cart.cycle)
                 if outcome_key in self._recorded_recoveries:
                     return
-                arm = self.exposures.arm_for(
-                    cart.cart_id, cart.cycle, HOLDOUT, "schedule"
-                )
+                arm = self.exposures.arm_for(cart.cart_id, cart.cycle, HOLDOUT, "schedule")
                 if arm is not None:
                     self._recorded_recoveries.add(outcome_key)
                     self.metrics.record_recovered(arm == HOLDOUT_ARM_KEY)
@@ -127,10 +141,7 @@ class Runtime:
         re-attempts them (e.g. after a provider outage is resolved). Replays one job when
         ``job_id`` is given, otherwise the whole DLQ. Returns the number requeued."""
         now = self.clock.now()
-        targets = [
-            j for j in self.job_store.dead_jobs()
-            if job_id is None or j.job_id == job_id
-        ]
+        targets = [j for j in self.job_store.dead_jobs() if job_id is None or j.job_id == job_id]
         for job in targets:
             job.status = JobStatus.PENDING
             job.attempts = 0

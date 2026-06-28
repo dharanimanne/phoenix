@@ -9,8 +9,20 @@ description = "Abandoned Cart Recovery System — core detection/scheduling/disp
 requires-python = ">=3.10"
 dependencies = []
 
+# Dev-only tooling. The runtime/test contract stays standard-library only
+# (dependencies = [] above); ruff is never imported by the app or the tests.
+[project.optional-dependencies]
+dev = ["ruff>=0.6"]
+
 [tool.setuptools.packages.find]
 include = ["cart_recovery*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B"]

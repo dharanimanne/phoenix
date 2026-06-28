@@ -4,6 +4,7 @@ A contact handle is reachability, not permission. A cart with a handle but no ma
 consent (or outside an allowed region) is ineligible: it is never scheduled and never
 enters the experiment denominator. Consent is re-checked at dispatch.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -21,9 +22,7 @@ class _ConsentRevokingRenderer:
 
     def render(self, cart, user, channel, template_id, *, attempt, cycle):
         self._users.revoke_consent(self._user_id, channel)
-        return self._real.render(
-            cart, user, channel, template_id, attempt=attempt, cycle=cycle
-        )
+        return self._real.render(cart, user, channel, template_id, attempt=attempt, cycle=cycle)
 
 
 class ConsentEligibilityTests(unittest.TestCase):

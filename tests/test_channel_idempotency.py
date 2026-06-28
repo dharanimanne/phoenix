@@ -1,4 +1,5 @@
 """The mock provider models idempotency instead of merely echoing the key."""
+
 from __future__ import annotations
 
 import unittest
@@ -13,9 +14,7 @@ class ChannelIdempotencyTests(unittest.TestCase):
         contact = ContactInfo(email="user@example.com")
         message = RenderedMessage(Channel.EMAIL, "Cart reminder")
 
-        with self.assertLogs(
-            "cart_recovery.infrastructure.channels", level="INFO"
-        ) as captured:
+        with self.assertLogs("cart_recovery.infrastructure.channels", level="INFO") as captured:
             first = channel.send(contact, message, "cart:1:0")
             second = channel.send(contact, message, "cart:1:0")
 

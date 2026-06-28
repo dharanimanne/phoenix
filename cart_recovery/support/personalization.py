@@ -6,14 +6,15 @@ back to the per-(family, channel) default. Deterministic context selection — d
 the experiment layer, which *randomly* picks the content family passed in as ``family``.
 Guests get a neutral greeting; never invent a name.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
-from cart_recovery.infrastructure.channels import RenderedMessage
 from cart_recovery.core.models import Cart, Channel, User, cart_attributes
+from cart_recovery.infrastructure.channels import RenderedMessage
 from cart_recovery.support.targeting import EVERYONE, Audience, Operator, Rule
 
 _CURRENCY_SYMBOL = {"USD": "$", "EUR": "€", "GBP": "£", "INR": "₹"}
@@ -49,40 +50,53 @@ class Template:
 _DEFAULT_TEMPLATES: list[Template] = [
     # ---- control family, English (the per-channel defaults) ---- #
     Template(
-        "control", Channel.EMAIL, "control.email.en",
+        "control",
+        Channel.EMAIL,
+        "control.email.en",
         subject="You left {item_count} item(s) in your cart",
         body="Hi {name},\n"
         "Your cart still has {top_item}{more} waiting — {total} total.\n"
         "Pick up where you left off before it sells out.",
     ),
     Template(
-        "control", Channel.SMS, "control.sms.en",
+        "control",
+        Channel.SMS,
+        "control.sms.en",
         body="{name}, your cart ({top_item}{more}, {total}) is waiting. Finish up: <link>",
     ),
     Template(
-        "control", Channel.PUSH, "control.push.en",
+        "control",
+        Channel.PUSH,
+        "control.push.en",
         body="Still thinking it over? {top_item}{more} is in your cart.",
     ),
     # ---- discount family, English ---- #
     Template(
-        "discount", Channel.EMAIL, "discount.email.en",
+        "discount",
+        Channel.EMAIL,
+        "discount.email.en",
         subject="Your cart + 10% off inside",
         body="Hi {name},\n"
         "Your {top_item}{more} is still here — {total} total.\n"
         "Use code {discount_code} for 10% off if you check out today.",
     ),
     Template(
-        "discount", Channel.SMS, "discount.sms.en",
-        body="{name}, 10% off your cart ({top_item}{more}) with {discount_code}. "
-        "Finish: <link>",
+        "discount",
+        Channel.SMS,
+        "discount.sms.en",
+        body="{name}, 10% off your cart ({top_item}{more}) with {discount_code}. Finish: <link>",
     ),
     Template(
-        "discount", Channel.PUSH, "discount.push.en",
+        "discount",
+        Channel.PUSH,
+        "discount.push.en",
         body="10% off your cart with {discount_code} — {top_item}{more} is waiting.",
     ),
     # ---- control family, Spanish (language is now just a selection rule) ---- #
     Template(
-        "control", Channel.EMAIL, "control.email.es",
+        "control",
+        Channel.EMAIL,
+        "control.email.es",
         subject="Dejaste {item_count} artículo(s) en tu carrito",
         body="Hola {name},\n"
         "Tu carrito todavía tiene {top_item}{more} — {total} en total.\n"
@@ -91,7 +105,9 @@ _DEFAULT_TEMPLATES: list[Template] = [
     ),
     # ---- control family, final-attempt urgency (illustrates attempt-based copy) ---- #
     Template(
-        "control", Channel.EMAIL, "control.email.last_chance",
+        "control",
+        Channel.EMAIL,
+        "control.email.last_chance",
         subject="Last chance — your {top_item} is about to sell out",
         body="Hi {name},\n"
         "This is your final reminder: {top_item}{more} ({total}) is still in your cart, "
@@ -157,9 +173,7 @@ class PersonalizationEngine:
             raise LookupError(f"no template for family={family!r} channel={channel}")
         return best
 
-    def _best_match(
-        self, family: str, channel: Channel, ctx: dict
-    ) -> Optional[Template]:
+    def _best_match(self, family: str, channel: Channel, ctx: dict) -> Optional[Template]:
         candidates = [
             (index, template)
             for index, template in enumerate(self._templates)

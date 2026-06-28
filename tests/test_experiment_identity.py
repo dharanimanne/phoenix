@@ -4,6 +4,7 @@ A shopper has one stable `User` (keyed by `Cart.user_id`) that survives a guest 
 promotion, so they never re-bucket between holdout and treatment. Outcomes are attributed
 by joining the *stored* assignment (the ExposureLog), not by recomputing from live config.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -26,13 +27,9 @@ from tests._support import add_guest_cart, add_known_cart, build_runtime
 
 
 def _add_cart_for_subject(rt, cart_id: str, subject: str):
-    rt.users.ensure(
-        subject, IdentityKind.KNOWN, ContactInfo(email=f"{cart_id}@example.com")
-    )
+    rt.users.ensure(subject, IdentityKind.KNOWN, ContactInfo(email=f"{cart_id}@example.com"))
     rt.carts.create_cart(cart_id, subject)
-    rt.carts.add_item(
-        cart_id, CartItem("SKU", "Thing", 1, Decimal("100.00"))
-    )
+    rt.carts.add_item(cart_id, CartItem("SKU", "Thing", 1, Decimal("100.00")))
     rt.users.grant_consent(subject, Channel.EMAIL)
     return rt.carts.get(cart_id)
 
@@ -108,7 +105,7 @@ class AttributionFromLogTests(unittest.TestCase):
         recs = rt.exposures.for_cart("c1")
         self.assertTrue(recs)
         for e in recs:
-            self.assertEqual(e.user_id, "user-c1")   # the stable user key
+            self.assertEqual(e.user_id, "user-c1")  # the stable user key
             self.assertEqual(
                 e.experiment_version,
                 rt.experiments.get(e.experiment).version,

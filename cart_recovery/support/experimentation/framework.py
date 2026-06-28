@@ -6,6 +6,7 @@ diverts on; business logic reads the chosen arm's typed ``value``, so a new expe
 — which lets the dispatcher re-derive the same arm at trigger time without persisting it,
 and makes distinct experiments bucket independently.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -81,9 +82,7 @@ class Experiment(Generic[T]):
                 )
         total = sum(arm.weight for arm in self.arms)
         if total != 100:
-            raise ValueError(
-                f"experiment {self.name!r} arm weights must sum to 100, got {total}"
-            )
+            raise ValueError(f"experiment {self.name!r} arm weights must sum to 100, got {total}")
 
     def assign(self, unit_key: str, salt: str) -> Arm[T]:
         """Deterministically pick one arm for ``unit_key``.

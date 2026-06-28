@@ -6,6 +6,7 @@ before the deduplicating job insert. Replaying one ``CartAbandonedEvent`` theref
 the denominator from 1 to 2 while the job count stayed at 3 — biasing the incremental-
 recovery rate. Recording is now idempotent per ``{cart_id, cycle}``.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -31,9 +32,7 @@ class ReplayIdempotentMetricsTests(unittest.TestCase):
         # Replay the exact abandonment event the detector already emitted.
         cart = rt.carts.get("c1")
         rt.bus.publish(
-            CartAbandonedEvent(
-                cart_id="c1", abandoned_at=cart.abandoned_at, cycle=cart.cycle
-            )
+            CartAbandonedEvent(cart_id="c1", abandoned_at=cart.abandoned_at, cycle=cart.cycle)
         )
 
         # Jobs already deduped on the idempotency key; the denominator, exposures, and

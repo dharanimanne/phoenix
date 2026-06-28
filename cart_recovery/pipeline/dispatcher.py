@@ -9,6 +9,7 @@
 
 Sends are mocked; what would have gone out is captured in `outbox` for verification.
 """
+
 from __future__ import annotations
 
 import logging
@@ -17,15 +18,18 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from cart_recovery.pipeline.cart_service import CartService
+from cart_recovery.config import RecoveryConfig
+from cart_recovery.core.models import Cart, Channel, JobStatus, NotificationJob, User
 from cart_recovery.infrastructure.channels import (
     NotificationChannel,
     PermanentDeliveryError,
     RenderedMessage,
     SendResult,
 )
-from cart_recovery.config import RecoveryConfig
-from cart_recovery.core.models import Cart, Channel, JobStatus, NotificationJob, User
+from cart_recovery.infrastructure.job_store import JobStore
+from cart_recovery.pipeline.cart_service import CartService
+from cart_recovery.pipeline.user_service import UserService
+from cart_recovery.support.eligibility import EligibilityEngine
 from cart_recovery.support.experimentation import (
     CONTENT,
     Arm,
@@ -33,9 +37,6 @@ from cart_recovery.support.experimentation import (
     ExperimentRegistry,
     ExposureLog,
 )
-from cart_recovery.infrastructure.job_store import JobStore
-from cart_recovery.pipeline.user_service import UserService
-from cart_recovery.support.eligibility import EligibilityEngine
 from cart_recovery.support.metrics import MetricsCollector
 from cart_recovery.support.personalization import PersonalizationEngine
 from cart_recovery.support.suppression import SuppressionEngine
@@ -47,6 +48,7 @@ logger = logging.getLogger(__name__)
 class _Resolved:
     """Everything resolved at trigger time for one job — threaded between the dispatch
     phases (resolve -> recheck/re-render -> publish -> commit) so each stays a small method."""
+
     user: User
     channel: Channel
     message: RenderedMessage
@@ -96,16 +98,14 @@ class NotificationDispatcher:
                     fired += 1
             except PermanentDeliveryError as exc:
                 self._dead_letter(job, f"permanent: {exc}")
-                logger.error(
-                    "dead-lettered %s (permanent): %s", job.idempotency_key, exc
-                )
+                logger.error("dead-lettered %s (permanent): %s", job.idempotency_key, exc)
             except Exception as exc:  # transient: provider outage, timeout, client bug
                 self._handle_failure(job, now, f"exception: {exc}")
                 logger.warning(
                     "send raised for %s: %s — %s",
-                    job.idempotency_key, exc,
-                    "dead-lettered" if job.status is JobStatus.DEAD
-                    else f"retry at {job.fire_at}",
+                    job.idempotency_key,
+                    exc,
+                    "dead-lettered" if job.status is JobStatus.DEAD else f"retry at {job.fire_at}",
                 )
         return fired
 
@@ -143,9 +143,7 @@ class NotificationDispatcher:
         fresh = self._carts.get(job.cart_id)
         recheck = self._suppression.evaluate(fresh, job, now)
         if not recheck.should_fire:
-            logger.info(
-                "skipped %s before send: %s (raced)", job.idempotency_key, recheck.reason
-            )
+            logger.info("skipped %s before send: %s (raced)", job.idempotency_key, recheck.reason)
             return self._skip(job, recheck.reason)
         # fresh is non-None here — the re-check returned above on cart_missing.
         # Re-resolve the user too: consent/contact can change between schedule and send.
@@ -167,15 +165,14 @@ class NotificationDispatcher:
         # for the same user can't both pass a shared cap. A full cap means skip; a failed
         # publish releases the slot (in _publish).
         reserved = self._users.reserve_send(
-            cart.user_id, now,
+            cart.user_id,
+            now,
             max_per_day=self._config.max_messages_per_user_per_day,
             max_per_window=self._config.max_messages_per_user_per_window,
             window=self._config.user_fatigue_window,
         )
         if not reserved:
-            logger.info(
-                "skipped %s: frequency cap reached at reserve", job.idempotency_key
-            )
+            logger.info("skipped %s: frequency cap reached at reserve", job.idempotency_key)
             return self._skip(job, "freq_cap_reserve")
 
         # (5) Publish; a pre-acceptance failure releases the reservation and returns None.
@@ -210,20 +207,26 @@ class NotificationDispatcher:
         cart is non-None here — suppression returned above on cart_missing."""
         user = self._users.require(cart.user_id)  # owns contact/consent — resolved late
         expected_version = cart.version  # optimistic token for the pre-publish re-check
-        content_arm = self._experiments.assign_required(
-            self._experiments.get(CONTENT), cart
-        )
+        content_arm = self._experiments.assign_required(self._experiments.get(CONTENT), cart)
         content = content_arm.value
         channel = self._pick_channel(cart, content)
         if channel is None:
             return None
         message = self._personalization.render(
-            cart, user, channel, content.template_id,
-            attempt=job.stage + 1, cycle=job.cycle,
+            cart,
+            user,
+            channel,
+            content.template_id,
+            attempt=job.stage + 1,
+            cycle=job.cycle,
         )
         return _Resolved(
-            user=user, channel=channel, message=message,
-            content_arm=content_arm, content=content, expected_version=expected_version,
+            user=user,
+            channel=channel,
+            message=message,
+            content_arm=content_arm,
+            content=content,
+            expected_version=expected_version,
         )
 
     def _rerender_if_changed(
@@ -241,8 +244,12 @@ class NotificationDispatcher:
         if fresh.version != resolved.expected_version or fresh_channel != resolved.channel:
             channel = fresh_channel
             message = self._personalization.render(
-                fresh, user, channel, resolved.content.template_id,
-                attempt=job.stage + 1, cycle=job.cycle,
+                fresh,
+                user,
+                channel,
+                resolved.content.template_id,
+                attempt=job.stage + 1,
+                cycle=job.cycle,
             )
         return replace(resolved, user=user, channel=channel, message=message)
 
@@ -253,9 +260,7 @@ class NotificationDispatcher:
             job.lease_until = None
             self._job_store.update(job)
             self._metrics.record_deferred()
-            logger.info(
-                "deferred %s: %s tick budget reached", job.idempotency_key, channel.value
-            )
+            logger.info("deferred %s: %s tick budget reached", job.idempotency_key, channel.value)
             return True
         return False
 
@@ -279,12 +284,16 @@ class NotificationDispatcher:
             if job.status is JobStatus.DEAD:
                 logger.error(
                     "dead-lettered %s after %d attempts: %s",
-                    job.idempotency_key, job.attempts, result.error,
+                    job.idempotency_key,
+                    job.attempts,
+                    result.error,
                 )
             else:
                 logger.warning(
                     "send failed for %s: %s — retry scheduled at %s",
-                    job.idempotency_key, result.error, job.fire_at,
+                    job.idempotency_key,
+                    result.error,
+                    job.fire_at,
                 )
             return None
         return result
@@ -302,25 +311,30 @@ class NotificationDispatcher:
         try:
             self._carts.record_notification(cart, now)
             self._record_exposure(
-                cart, CONTENT, resolved.content_arm, now,
+                cart,
+                CONTENT,
+                resolved.content_arm,
+                now,
                 decision_point=f"trigger:{job.stage}",
             )
             self._metrics.record_fired()
             # Guardrail (cost) + health (dispatch lag) signals, captured at the fire point.
-            self._metrics.record_cost(
-                self._config.channel_send_cost.get(channel, Decimal("0"))
-            )
+            self._metrics.record_cost(self._config.channel_send_cost.get(channel, Decimal("0")))
             self._metrics.record_lag((now - job.fire_at).total_seconds())
         except Exception as exc:
             # The delivery already happened and FIRED is committed; surface the gap for
             # out-of-band reconciliation rather than retrying (which could double-send).
             logger.error(
                 "post-send bookkeeping failed for %s after delivery: %s — job stays FIRED, "
-                "needs reconciliation", job.idempotency_key, exc,
+                "needs reconciliation",
+                job.idempotency_key,
+                exc,
             )
         logger.info(
             "fired %s via %s (template=%s)",
-            job.idempotency_key, channel.value, resolved.message.template_version,
+            job.idempotency_key,
+            channel.value,
+            resolved.message.template_version,
         )
 
     # -- helpers ------------------------------------------------------------ #
@@ -357,15 +371,11 @@ class NotificationDispatcher:
                 return channel
         return None
 
-    def _handle_failure(
-        self, job: NotificationJob, now: datetime, error: Optional[str]
-    ) -> None:
+    def _handle_failure(self, job: NotificationJob, now: datetime, error: Optional[str]) -> None:
         # Never re-open a job the provider already accepted: a FIRED job is terminal, so a
         # post-acceptance exception must not push it back to PENDING for retry.
         if job.status is JobStatus.FIRED:
-            logger.error(
-                "refusing to retry already-delivered %s: %s", job.idempotency_key, error
-            )
+            logger.error("refusing to retry already-delivered %s: %s", job.idempotency_key, error)
             return
         self._metrics.record_transient_error()
         job.attempts += 1
@@ -399,9 +409,7 @@ class NotificationDispatcher:
         job.lease_until = None
         self._metrics.record_dead()
 
-    def _finish(
-        self, job: NotificationJob, status: JobStatus, error: Optional[str]
-    ) -> None:
+    def _finish(self, job: NotificationJob, status: JobStatus, error: Optional[str]) -> None:
         job.status = status
         job.last_error = error
         self._job_store.update(job)

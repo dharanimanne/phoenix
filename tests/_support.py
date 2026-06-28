@@ -4,6 +4,7 @@ All tests build a *deterministic* runtime: holdout disabled and a single timing/
 variant, so assignment is fixed and we can assert exactly which triggers fire. The
 holdout path and bucketing are themselves exercised explicitly in test_experiment_guest.
 """
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -41,9 +42,7 @@ def single_variant_experiments(config: RecoveryConfig, offsets=None) -> dict:
             DiversionUnit.IDENTITY,
             (Arm("standard", 100, offsets or config.reminder_offsets),),
         ),
-        CONTENT: Experiment(
-            CONTENT, DiversionUnit.IDENTITY, (Arm("control", 100, _CONTROL),)
-        ),
+        CONTENT: Experiment(CONTENT, DiversionUnit.IDENTITY, (Arm("control", 100, _CONTROL),)),
     }
 
 
@@ -87,8 +86,11 @@ def add_known_cart(
         user_id,
         IdentityKind.KNOWN,
         ContactInfo(
-            email=email, first_name=first_name, push_token=push_token,
-            phone=phone, country=country,
+            email=email,
+            first_name=first_name,
+            push_token=push_token,
+            phone=phone,
+            country=country,
         ),
     )
     rt.carts.create_cart(cart_id, user_id)
@@ -117,8 +119,11 @@ def add_guest_cart(
         user_id,
         IdentityKind.GUEST,
         ContactInfo(
-            email=email, push_token=push_token, phone=phone,
-            first_name=None, country=country,
+            email=email,
+            push_token=push_token,
+            phone=phone,
+            first_name=None,
+            country=country,
         ),
     )
     rt.carts.create_cart(cart_id, user_id)

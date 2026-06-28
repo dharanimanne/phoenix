@@ -8,6 +8,7 @@ correctly after a restart. Same Protocol + (InMemory | Sqlite) shape as ``JobSto
 In production this is the cart/recovery service's own database; here SQLite stands in, and
 pointing a second instance at the same file simulates a process restart.
 """
+
 from __future__ import annotations
 
 import json
@@ -56,8 +57,12 @@ def _cart_to_json(cart: Cart) -> str:
         {
             "user_id": cart.user_id,
             "items": [
-                {"sku": i.sku, "name": i.name, "quantity": i.quantity,
-                 "unit_price": str(i.unit_price)}
+                {
+                    "sku": i.sku,
+                    "name": i.name,
+                    "quantity": i.quantity,
+                    "unit_price": str(i.unit_price),
+                }
                 for i in cart.items
             ],
             "status": cart.status.value,
@@ -108,9 +113,7 @@ class SqliteCartStore:
         self._conn.commit()
 
     def get(self, cart_id: str) -> Optional[Cart]:
-        r = self._conn.execute(
-            "SELECT data FROM carts WHERE cart_id = ?", (cart_id,)
-        ).fetchone()
+        r = self._conn.execute("SELECT data FROM carts WHERE cart_id = ?", (cart_id,)).fetchone()
         return _cart_from_json(cart_id, r["data"]) if r else None
 
     def upsert(self, cart: Cart) -> None:

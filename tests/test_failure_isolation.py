@@ -4,6 +4,7 @@ When a provider raises mid-batch, that one job is retried/dead-lettered in isola
 every other claimed job still fires. A permanent error dead-letters immediately; a DEAD
 job can be replayed once the underlying problem is fixed.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -69,9 +70,7 @@ class FailureIsolationTests(unittest.TestCase):
 
     def test_failed_send_does_not_record_content_exposure(self) -> None:
         rt = build_runtime()
-        rt.channels[Channel.EMAIL] = _RaisingChannel(
-            Channel.EMAIL, RuntimeError("outage")
-        )
+        rt.channels[Channel.EMAIL] = _RaisingChannel(Channel.EMAIL, RuntimeError("outage"))
         cart = add_known_cart(rt, "c1")
         rt.advance(timedelta(minutes=16))
 
@@ -92,6 +91,7 @@ class FailureIsolationTests(unittest.TestCase):
 
         # Outage resolved; replay the DLQ.
         from cart_recovery.infrastructure.channels import EmailChannel
+
         rt.channels[Channel.EMAIL] = EmailChannel()
         replayed = rt.replay_dead()
         self.assertEqual(replayed, 1)

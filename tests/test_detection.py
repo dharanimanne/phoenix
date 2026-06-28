@@ -1,5 +1,6 @@
 """Detection: a cart is abandoned only after X of inactivity, and the resulting
 triggers are anchored at the true abandonment moment."""
+
 from __future__ import annotations
 
 import unittest
@@ -43,9 +44,9 @@ class DetectionTests(unittest.TestCase):
     def test_activity_resets_the_clock(self) -> None:
         rt = build_runtime()
         add_known_cart(rt)
-        rt.advance(timedelta(minutes=10))                      # still active
+        rt.advance(timedelta(minutes=10))  # still active
         rt.carts.add_item("c1", CartItem("SKU2", "Hat", 1, Decimal("20.00")))  # re-arm
-        rt.advance(timedelta(minutes=10))                      # only 10m since activity
+        rt.advance(timedelta(minutes=10))  # only 10m since activity
 
         self.assertEqual(rt.carts.get("c1").status, CartStatus.ACTIVE)
         self.assertEqual(rt.job_store.all_jobs(), [])
@@ -56,9 +57,7 @@ class DetectionTests(unittest.TestCase):
         original_watch = rt.detector._watch["c1"]
         rt.advance(timedelta(minutes=1))
 
-        rt.carts.add_item(
-            "c1", CartItem("SKU2", "Hat", 1, Decimal("20.00"))
-        )
+        rt.carts.add_item("c1", CartItem("SKU2", "Hat", 1, Decimal("20.00")))
 
         self.assertEqual(rt.detector._watch["c1"], original_watch)
         rt.advance_to(original_watch)

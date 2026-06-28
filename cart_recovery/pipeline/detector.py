@@ -9,18 +9,19 @@ Watches are held in a due-time `DueHeap`, so a tick only touches carts that are 
 entry whose due-time no longer matches `_watch` (re-armed or dropped) is a stale tombstone
 and is skipped on pop.
 """
+
 from __future__ import annotations
 
 import logging
 from datetime import datetime
 
-from cart_recovery.pipeline.cart_service import CartService
+from cart_recovery.config import RecoveryConfig
+from cart_recovery.core.events import CartAbandonedEvent, CartActivityEvent, CartPurchasedEvent
+from cart_recovery.core.models import CartStatus
 from cart_recovery.infrastructure.clock import Clock
 from cart_recovery.infrastructure.due_heap import DueHeap
-from cart_recovery.config import RecoveryConfig
-from cart_recovery.core.models import CartStatus
 from cart_recovery.infrastructure.event_bus import EventBus
-from cart_recovery.core.events import CartAbandonedEvent, CartActivityEvent, CartPurchasedEvent
+from cart_recovery.pipeline.cart_service import CartService
 
 logger = logging.getLogger(__name__)
 
@@ -67,23 +68,15 @@ class AbandonmentDetector:
             if self._watch.get(cart_id) != due_at:
                 continue
             cart = self._carts.get(cart_id)
-            if (
-                cart is None
-                or not cart.has_items()
-                or cart.status is not CartStatus.ACTIVE
-            ):
+            if cart is None or not cart.has_items() or cart.status is not CartStatus.ACTIVE:
                 self._drop(cart_id)
                 continue
 
             idle = now - cart.last_activity_at
             if idle >= self._config.abandonment_inactivity_threshold:
-                anchor = (
-                    cart.last_activity_at + self._config.abandonment_inactivity_threshold
-                )
+                anchor = cart.last_activity_at + self._config.abandonment_inactivity_threshold
                 self._carts.mark_abandoned(cart, anchor)
-                logger.info(
-                    "cart %s abandoned at %s (cycle %d)", cart_id, anchor, cart.cycle
-                )
+                logger.info("cart %s abandoned at %s (cycle %d)", cart_id, anchor, cart.cycle)
                 self._bus.publish(CartAbandonedEvent(cart_id, anchor, cart.cycle))
                 self._drop(cart_id)
             else:

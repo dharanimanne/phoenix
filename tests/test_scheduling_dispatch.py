@@ -1,5 +1,6 @@
 """Dispatch: each reminder stage fires exactly once at its offset, re-ticking the same
 instant does not refire, and the message is personalised at trigger time."""
+
 from __future__ import annotations
 
 import unittest
@@ -19,16 +20,16 @@ class DispatchTests(unittest.TestCase):
         rt = build_runtime()
         anchor = self._abandon(rt).abandoned_at
 
-        rt.advance_to(anchor + timedelta(minutes=30))   # stage 0
+        rt.advance_to(anchor + timedelta(minutes=30))  # stage 0
         self.assertEqual(len(rt.dispatcher.outbox), 1)
 
         rt.tick()  # re-tick same instant -> no double fire
         self.assertEqual(len(rt.dispatcher.outbox), 1)
 
-        rt.advance_to(anchor + timedelta(hours=1))      # stage 1
+        rt.advance_to(anchor + timedelta(hours=1))  # stage 1
         self.assertEqual(len(rt.dispatcher.outbox), 2)
 
-        rt.advance_to(anchor + timedelta(hours=24))     # stage 2
+        rt.advance_to(anchor + timedelta(hours=24))  # stage 2
         self.assertEqual(len(rt.dispatcher.outbox), 3)
 
         fired = [j for j in rt.job_store.all_jobs() if j.status is JobStatus.FIRED]
@@ -59,9 +60,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(len(rt.dispatcher.outbox), 1)
         fired_job, _ = rt.dispatcher.outbox[0]
         self.assertEqual(fired_job.stage, 2)
-        superseded = [
-            j for j in rt.job_store.all_jobs() if j.last_error == "superseded"
-        ]
+        superseded = [j for j in rt.job_store.all_jobs() if j.last_error == "superseded"]
         self.assertEqual({j.stage for j in superseded}, {0, 1})
         self.assertTrue(all(j.status is JobStatus.SKIPPED for j in superseded))
 

@@ -3,6 +3,7 @@
 The sends are mocked. `send()` takes the job's `idempotency_key`; the mock remembers
 successful keys so retries model the deduplication contract expected from a real adapter.
 """
+
 from __future__ import annotations
 
 import logging
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 class RenderedMessage:
     channel: Channel
     body: str
-    subject: Optional[str] = None      # email only
+    subject: Optional[str] = None  # email only
     template_version: Optional[str] = None  # provenance: which template produced this copy
 
 

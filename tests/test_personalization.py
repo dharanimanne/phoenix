@@ -4,15 +4,21 @@ The resolver picks the most-specific template whose rules match the cart's conte
 per-(family, channel) default fallback and a final fall back to the control family. These
 tests inject a purpose-built template set so selection behaviour is asserted in isolation.
 """
+
 from __future__ import annotations
 
 import unittest
 from decimal import Decimal
 
 from cart_recovery.core.models import (
-    Cart, CartItem, ContactInfo, IdentityKind, User, cart_attributes,
+    Cart,
+    CartItem,
+    Channel,
+    ContactInfo,
+    IdentityKind,
+    User,
+    cart_attributes,
 )
-from cart_recovery.core.models import Channel
 from cart_recovery.support.personalization import PersonalizationEngine, Template
 from cart_recovery.support.targeting import Audience, Operator, Rule
 
@@ -60,18 +66,24 @@ class CartAttributesTests(unittest.TestCase):
 class TemplateSelectionTests(unittest.TestCase):
     def test_selects_by_attempt(self) -> None:
         last_chance = Template(
-            "control", Channel.EMAIL, "last_chance",
+            "control",
+            Channel.EMAIL,
+            "last_chance",
             body="Last chance {name}!",
             when=Audience((Rule("attempt", Operator.GTE, 3),)),
         )
         engine = _engine([_DEFAULT, last_chance])
         cart, user = _make()
         self.assertIn("awaits", engine.render(cart, user, Channel.EMAIL, "control", attempt=1).body)
-        self.assertIn("Last chance", engine.render(cart, user, Channel.EMAIL, "control", attempt=3).body)
+        self.assertIn(
+            "Last chance", engine.render(cart, user, Channel.EMAIL, "control", attempt=3).body
+        )
 
     def test_selects_by_cart_value(self) -> None:
         vip = Template(
-            "control", Channel.EMAIL, "vip",
+            "control",
+            Channel.EMAIL,
+            "vip",
             body="A little extra for you, {name}.",
             when=Audience((Rule("cart_value", Operator.GTE, Decimal("300")),)),
         )
@@ -83,7 +95,9 @@ class TemplateSelectionTests(unittest.TestCase):
 
     def test_selects_by_country(self) -> None:
         gb = Template(
-            "control", Channel.EMAIL, "gb",
+            "control",
+            Channel.EMAIL,
+            "gb",
             body="Mind the gap in your basket, {name}.",
             when=Audience((Rule("country", Operator.EQ, "GB"),)),
         )
@@ -95,7 +109,9 @@ class TemplateSelectionTests(unittest.TestCase):
 
     def test_language_fallback_via_rule(self) -> None:
         es = Template(
-            "control", Channel.EMAIL, "es",
+            "control",
+            Channel.EMAIL,
+            "es",
             body="Hola {name}, tu carrito te espera.",
             when=Audience((Rule("language", Operator.EQ, "es"),)),
         )
@@ -113,11 +129,17 @@ class TemplateSelectionTests(unittest.TestCase):
 
     def test_tie_break_prefers_registration_order(self) -> None:
         first = Template(
-            "control", Channel.EMAIL, "first", body="First wins.",
+            "control",
+            Channel.EMAIL,
+            "first",
+            body="First wins.",
             when=Audience((Rule("country", Operator.EQ, "US"),)),
         )
         second = Template(
-            "control", Channel.EMAIL, "second", body="Second.",
+            "control",
+            Channel.EMAIL,
+            "second",
+            body="Second.",
             when=Audience((Rule("language", Operator.EQ, "en"),)),
         )
         engine = _engine([first, second, _DEFAULT])

@@ -9,6 +9,7 @@ at trigger time (so a consent revocation between schedule and send is honoured).
 Cart-state / suppression / frequency remain the ``SuppressionEngine``'s job; this engine is
 strictly about *may we contact this person on this channel at all*.
 """
+
 from __future__ import annotations
 
 from enum import Enum
@@ -20,10 +21,11 @@ from cart_recovery.core.ports import UserDirectory
 
 class Ineligibility(str, Enum):
     """Why a cart has no sendable channel (for metrics / observability)."""
-    UNREACHABLE = "unreachable"      # no contact handle on any channel
-    NO_CONSENT = "no_consent"        # reachable, but no marketing consent
-    JURISDICTION = "jurisdiction"    # outside an allowed region
-    OPTED_OUT = "opted_out"          # global marketing opt-out
+
+    UNREACHABLE = "unreachable"  # no contact handle on any channel
+    NO_CONSENT = "no_consent"  # reachable, but no marketing consent
+    JURISDICTION = "jurisdiction"  # outside an allowed region
+    OPTED_OUT = "opted_out"  # global marketing opt-out
 
 
 class EligibilityEngine:
@@ -41,11 +43,7 @@ class EligibilityEngine:
             return []
         if not self._jurisdiction_ok(user):
             return []
-        return [
-            c
-            for c in user.contact.reachable_channels()
-            if c in user.marketing_consent
-        ]
+        return [c for c in user.contact.reachable_channels() if c in user.marketing_consent]
 
     def reason(self, cart: Cart) -> Ineligibility:
         """Why ``eligible_channels`` is empty — call only when it is."""

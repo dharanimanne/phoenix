@@ -5,6 +5,7 @@ Resolves an experiment's ``DiversionUnit`` to a key off the cart (the only place
 machinery touches the domain), then delegates the draw to ``Experiment.assign``. Callers
 pass the ``Experiment`` object so its arm's payload type flows to the call site.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -46,9 +47,7 @@ class ExperimentRegistry:
         """
         arm = self.assign(experiment, cart)
         if arm is None:
-            raise ValueError(
-                f"experiment {experiment.name!r} excluded a cart it must enroll"
-            )
+            raise ValueError(f"experiment {experiment.name!r} excluded a cart it must enroll")
         return arm
 
     def assignments(self, cart: Cart) -> dict[str, str]:

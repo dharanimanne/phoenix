@@ -6,6 +6,7 @@ window (here: while the message is being rendered) is caught, so we don't notify
 that has already converted. The irreducible already-in-flight provider race can only be
 bounded, not eliminated.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -28,9 +29,7 @@ class _PurchasingRenderer:
         if not self._fired_once:
             self._fired_once = True
             self._carts.purchase(self._cart_id)  # the race: purchase lands before send
-        return self._real.render(
-            cart, user, channel, template_id, attempt=attempt, cycle=cycle
-        )
+        return self._real.render(cart, user, channel, template_id, attempt=attempt, cycle=cycle)
 
 
 class PurchaseSendRaceTests(unittest.TestCase):

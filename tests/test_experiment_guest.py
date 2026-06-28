@@ -1,5 +1,6 @@
 """Experimentation + guests: channel selection from reachability, generic greeting for
 guests, unreachable carts, the holdout control, and stable (no-rebucket) assignment."""
+
 from __future__ import annotations
 
 import unittest
@@ -21,7 +22,7 @@ class ExperimentGuestTests(unittest.TestCase):
         self.assertEqual(len(rt.dispatcher.outbox), 1)
         _, message = rt.dispatcher.outbox[0]
         self.assertEqual(message.channel, Channel.EMAIL)
-        self.assertIn("there", message.body)        # never invents a name
+        self.assertIn("there", message.body)  # never invents a name
         self.assertNotIn("None", message.body)
 
     def test_guest_push_only_picks_push(self) -> None:
@@ -56,7 +57,7 @@ class ExperimentGuestTests(unittest.TestCase):
     def test_exposures_are_logged_for_every_arm_a_cart_gets(self) -> None:
         rt = build_runtime()
         cart = add_known_cart(rt, "c1")
-        rt.advance(timedelta(minutes=16))                       # abandon -> schedule
+        rt.advance(timedelta(minutes=16))  # abandon -> schedule
         rt.advance_to(cart.abandoned_at + timedelta(minutes=30))  # fire the first trigger
 
         # Per-cart lineage: holdout + timing logged at schedule time, content at trigger time.

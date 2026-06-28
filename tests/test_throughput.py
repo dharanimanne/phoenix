@@ -5,6 +5,7 @@ dispatcher drains them in bounded batches (``claim_due(limit=...)``) across tick
 spike is *delayed*, never dropped — and the lease + idempotency keys guarantee no job is
 sent twice. This test codifies that guarantee.
 """
+
 from __future__ import annotations
 
 import unittest
