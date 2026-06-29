@@ -1,9 +1,9 @@
 """Source of truth for user (shopper) state — the *only* writer.
 
-The `User` is the stable, cross-cart owner of contact handles, marketing consent, opt-out,
+The `User` is the stable, cross-cart owner of contact handles, marketing consent,
 and delivery history. This service replaces the old per-identity ``Guardrails``: every fact
 it manages is now keyed on the stable ``user_id`` (not the mutable identity ref), so a
-guest -> known promotion preserves consent, opt-out, and frequency/fatigue counters instead
+guest -> known promotion preserves consent and frequency/fatigue counters instead
 of silently resetting them. Every mutation writes through the ``UserStore``.
 """
 
@@ -57,7 +57,7 @@ class UserService:  # structurally implements core.ports.UserDirectory (read sur
     def promote(self, user_id: str, account_ref: str, contact: ContactInfo | None = None) -> None:
         """Guest -> known promotion on login. The stable ``user_id`` is deliberately left
         unchanged — only ``kind`` flips and the resolved account id is recorded — so
-        consent, opt-out, and frequency/fatigue state survive the stitch (the bug fix). In
+        consent and frequency/fatigue state survive the stitch (the bug fix). In
         production you'd also merge any pre-existing known-user profile here."""
         user = self.require(user_id)
         user.kind = IdentityKind.KNOWN
@@ -66,16 +66,14 @@ class UserService:  # structurally implements core.ports.UserDirectory (read sur
             user.contact = contact
         self._store.upsert(user)
 
-    # ---- consent / opt-out (was Guardrails) ---- #
-    def is_opted_out(self, user_id: str) -> bool:
-        user = self._store.get(user_id)
-        return user is not None and user.opted_out
-
+    # ---- consent (was Guardrails) ---- #
     def opt_out(self, user_id: str) -> None:
+        """Opt the shopper out of all marketing by clearing every channel consent. There is
+        no separate global flag — an empty consent set is the opted-out state."""
         user = self.require(user_id)
-        if user.opted_out:
-            return  # idempotent — don't double-count the guardrail metric
-        user.opted_out = True
+        if not user.marketing_consent:
+            return  # idempotent — already has no sendable channel; don't double-count
+        user.marketing_consent.clear()
         self._store.upsert(user)
         if self._metrics is not None:
             self._metrics.record_opted_out()

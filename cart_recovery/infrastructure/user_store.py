@@ -1,8 +1,8 @@
 """Persisted user state — the authoritative shopper profile behind a swappable seam.
 
-The `User` is the stable, cross-cart owner of contact handles, marketing consent, opt-out,
+The `User` is the stable, cross-cart owner of contact handles, marketing consent,
 and delivery history (frequency caps + fatigue). Persisting it means a restart doesn't
-silently re-enable a withdrawn channel, drop an opt-out, or reset a frequency cap — and a
+silently re-enable a withdrawn channel or reset a frequency cap — and a
 guest -> known promotion keeps all of it because the key never changes.
 
 Same Protocol + (InMemory | Sqlite) shape as `CartStore`/`JobStore`. Written through by the
@@ -58,7 +58,6 @@ def _user_to_json(user: User) -> str:
                 "currency": user.contact.currency,
             },
             "account_ref": user.account_ref,
-            "opted_out": user.opted_out,
             "marketing_consent": sorted(c.value for c in user.marketing_consent),
             "daily_sends": {d.isoformat(): n for d, n in user.daily_sends.items()},
             "send_log": [dt.isoformat() for dt in user.send_log],
@@ -74,7 +73,6 @@ def _user_from_json(user_id: str, blob: str) -> User:
         kind=IdentityKind(d["kind"]),
         contact=ContactInfo(**d["contact"]),
         account_ref=d["account_ref"],
-        opted_out=d["opted_out"],
         marketing_consent={Channel(v) for v in d["marketing_consent"]},
         daily_sends={date.fromisoformat(k): n for k, n in d["daily_sends"].items()},
         send_log=[datetime.fromisoformat(s) for s in d["send_log"]],

@@ -81,7 +81,7 @@ counters:
 - `recovered_treated` / `recovered_holdout` — the two numerators
 - **Operational:** `scheduled`, `fired`, `unreachable`, `dead_lettered`, and
   `skipped` broken down by suppression reason (purchased, stale-cycle, cap, cool-down,
-  opt-out, duplicate, …)
+  unreachable/no-consent, duplicate, …)
 
 ## Design decisions & reasoning
 
@@ -91,7 +91,8 @@ counters:
   without rescheduling persisted jobs. (Timing is the exception: it determines `fire_at`,
   so it binds at schedule time.)
 - **Suppression is the authority.** `SuppressionEngine` decides whether a due job should
-  still fire (purchase race, re-abandonment, opt-out, frequency caps). Proactively deleting
+  still fire (purchase race, re-abandonment, frequency caps); consent — including a full
+  opt-out (an empty consent set) — is re-checked at dispatch via eligibility. Proactively deleting
   future jobs on purchase is only an optimisation — correctness must not depend on it, so a
   lost/late cancellation never causes a wrong send.
 - **Publish, then mark FIRED — never the reverse.** The idempotency key is handed to the

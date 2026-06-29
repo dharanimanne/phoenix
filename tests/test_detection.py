@@ -65,6 +65,32 @@ class DetectionTests(unittest.TestCase):
         rt.advance(timedelta(minutes=1))
         self.assertEqual(rt.carts.get("c1").status, CartStatus.ABANDONED)
 
+    def test_failed_heap_push_during_rearm_does_not_orphan_the_watch(self) -> None:
+        # A torn `_arm`: the heap push fails partway through re-arming the watch. Because the
+        # push is ordered first, `_watch`/`_armed_from` are never mutated, so the prior watch
+        # (and its live heap entry) survive and the cart still abandons. The old ordering set
+        # `_watch` before the push, leaving an authoritative due with no heap entry to drain —
+        # an orphan that never fires.
+        rt = build_runtime()
+        add_known_cart(rt)  # arms a watch at last_activity + 15m
+
+        rt.advance(timedelta(minutes=11))  # past the 10m debounce, under the 15m threshold
+
+        original_push = rt.detector._due.push
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("simulated failure mid-arm")
+
+        rt.detector._due.push = boom
+        with self.assertRaises(RuntimeError):
+            rt.carts.add_item("c1", CartItem("SKU2", "Hat", 1, Decimal("20.00")))
+        rt.detector._due.push = original_push
+
+        # The t0+11m activity reset the idle clock, so abandonment is anchored there. The
+        # surviving watch must still fire it; an orphaned watch would stay ACTIVE forever.
+        rt.advance(timedelta(minutes=16))
+        self.assertEqual(rt.carts.get("c1").status, CartStatus.ABANDONED)
+
 
 if __name__ == "__main__":
     unittest.main()

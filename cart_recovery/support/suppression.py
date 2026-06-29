@@ -3,11 +3,12 @@
 Correctness lives here: the dispatcher re-checks live state rather than trusting that a
 cancellation deleted future jobs (proactive deletion is only an optimisation). The ordered
 checks encode the customer-first rules: stale-cycle, already-purchased, resumed-activity,
-cool-down, per-cycle/per-day/rolling caps, and opt-out.
+cool-down, and per-cycle/per-day/rolling caps.
 
-Consent/opt-out/frequency are no longer per-identity guardrails — they are properties of the
+Consent/frequency are no longer per-identity guardrails — they are properties of the
 owning ``User`` (looked up by the cart's stable ``user_id``), so a guest -> known promotion
-can't reset a cap or drop an opt-out.
+can't reset a cap or revoke consent. Consent itself is re-checked at dispatch via the
+eligibility / channel-pick path, so this engine no longer carries a separate opt-out check.
 """
 
 from __future__ import annotations
@@ -58,9 +59,8 @@ class SuppressionEngine:
             return no("empty_cart")
 
         # ---- customer-first guardrails (all keyed on the stable user) ---- #
-        if self._users.is_opted_out(cart.user_id):
-            return no("opted_out")
-
+        # (Consent — including a full opt-out, i.e. an empty consent set — is enforced at
+        # dispatch by the eligibility / channel-pick re-check, not here.)
         if cart.notifications_sent_this_cycle >= self._config.max_messages_per_cart_per_cycle:
             return no("freq_cap_cycle")
 

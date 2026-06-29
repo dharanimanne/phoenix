@@ -29,6 +29,12 @@ class MetricsCollector:
     # Per-(experiment, arm) enrollment — the aggregate roll-up of the ExposureLog, so each
     # experiment's arms can actually be compared (the holdout vs. treated split alone can't).
     exposures: Counter = field(default_factory=Counter)
+    # Per-channel dispatch dimension — so a flaky provider is observable, not hidden in the
+    # global transient/bounce counters. Keyed by the channel's string value (this module
+    # stays free of domain imports, as `skipped` keys by a string reason).
+    channel_sends: Counter = field(default_factory=Counter)  # successful fires, by channel
+    # keyed by (channel, kind) where kind is "transient" | "permanent".
+    channel_failures: Counter = field(default_factory=Counter)
 
     # ---- guardrail metrics (customer-experience + spend) ---- #
     opted_out: int = 0  # marketing opt-outs recorded (rate vs. fired)
@@ -83,6 +89,13 @@ class MetricsCollector:
 
     def record_exposure(self, experiment: str, arm: str) -> None:
         self.exposures[(experiment, arm)] += 1
+
+    def record_channel_send(self, channel: str) -> None:
+        self.channel_sends[channel] += 1
+
+    def record_channel_failure(self, channel: str, kind: str) -> None:
+        # kind: "transient" (retried/soft-reject) or "permanent" (hard bounce).
+        self.channel_failures[(channel, kind)] += 1
 
     def record_recovered(self, in_holdout: bool) -> None:
         if in_holdout:
@@ -195,5 +208,21 @@ class MetricsCollector:
             lines.append("  Experiment exposures, by arm:")
             for (experiment, arm), n in sorted(self.exposures.items()):
                 lines.append(f"      {experiment}:{arm:14} {n}")
+        if self.channel_failures:
+            lines.append("  Failures by channel (sent / transient / permanent, fail-rate):")
+            channels = sorted(
+                {channel for channel, _ in self.channel_failures}
+                | set(self.channel_sends)
+            )
+            for channel in channels:
+                sent = self.channel_sends[channel]
+                transient = self.channel_failures[(channel, "transient")]
+                permanent = self.channel_failures[(channel, "permanent")]
+                failures = transient + permanent
+                attempts = sent + failures
+                rate = failures / attempts if attempts else 0.0
+                lines.append(
+                    f"      {channel:8} {sent} / {transient} / {permanent} ({rate:.0%})"
+                )
         lines.append("────────────────────────────────────────────────────────")
         return "\n".join(lines)

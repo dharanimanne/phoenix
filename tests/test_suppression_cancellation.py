@@ -76,7 +76,10 @@ class SuppressionTests(unittest.TestCase):
         rt.advance_to(anchor + timedelta(minutes=30))
 
         self.assertEqual(rt.dispatcher.outbox, [])
-        self.assertGreaterEqual(rt.metrics.skipped["opted_out"], 1)
+        # Opting out clears all channel consent, so the scheduled job is now skipped at
+        # dispatch by the eligibility re-check (no sendable channel), not a dedicated
+        # opt-out suppression reason.
+        self.assertGreaterEqual(rt.metrics.skipped["unreachable"], 1)
 
 
 if __name__ == "__main__":

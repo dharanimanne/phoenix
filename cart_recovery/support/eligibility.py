@@ -22,10 +22,9 @@ from cart_recovery.core.ports import UserDirectory
 class Ineligibility(str, Enum):
     """Why a cart has no sendable channel (for metrics / observability)."""
 
-    UNREACHABLE = "unreachable"  # no contact handle on any channel
-    NO_CONSENT = "no_consent"  # reachable, but no marketing consent
+    UNREACHABLE = "unreachable"  # no contact handle on any channel (or no user record)
+    NO_CONSENT = "no_consent"  # reachable, but no marketing consent (includes a full opt-out)
     JURISDICTION = "jurisdiction"  # outside an allowed region
-    OPTED_OUT = "opted_out"  # global marketing opt-out
 
 
 class EligibilityEngine:
@@ -39,7 +38,7 @@ class EligibilityEngine:
         Reachability and consent are both properties of the owning ``User``, looked up by
         the cart's stable ``user_id``."""
         user = self._users.get(cart.user_id)
-        if user is None or user.opted_out:
+        if user is None:
             return []
         if not self._jurisdiction_ok(user):
             return []
@@ -48,12 +47,10 @@ class EligibilityEngine:
     def reason(self, cart: Cart) -> Ineligibility:
         """Why ``eligible_channels`` is empty — call only when it is."""
         user = self._users.get(cart.user_id)
-        if user is None or user.opted_out:
-            return Ineligibility.OPTED_OUT
+        if user is None or not user.contact.reachable_channels():
+            return Ineligibility.UNREACHABLE
         if not self._jurisdiction_ok(user):
             return Ineligibility.JURISDICTION
-        if not user.contact.reachable_channels():
-            return Ineligibility.UNREACHABLE
         return Ineligibility.NO_CONSENT
 
     def _jurisdiction_ok(self, user: User) -> bool:

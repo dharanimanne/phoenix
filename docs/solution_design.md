@@ -72,7 +72,7 @@ Both rates use the same eligible-abandoned population. In the companion schedule
 - covered by affirmative marketing consent for that channel; and
 - permitted by the configured jurisdiction allow-list.
 
-Eligibility, including global opt-out, is evaluated before randomization and again immediately before the mock provider call. A consent revocation or lost handle after scheduling therefore suppresses the notification.
+Eligibility, including a full opt-out (clearing all channel consent), is evaluated before randomization and again immediately before the mock provider call. A consent revocation or lost handle after scheduling therefore suppresses the notification.
 
 | Metric | Definition | Role |
 |---|---|---|

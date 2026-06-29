@@ -88,9 +88,18 @@ class AbandonmentDetector:
     # -- internal ----------------------------------------------------------- #
     def _arm(self, cart_id: str, armed_from: datetime, last_activity: datetime) -> None:
         due = last_activity + self._config.abandonment_inactivity_threshold
-        self._armed_from[cart_id] = armed_from
-        self._watch[cart_id] = due
+        # Order matters on a torn write (an exception mid-`_arm`). Push the accelerator entry
+        # FIRST: extra heap entries are always safe — lazy invalidation skips any that don't
+        # match `_watch` — so a partial completion leaves a harmless tombstone, never an
+        # orphaned watch (an authoritative due with no heap entry to drain it). Flip the
+        # authoritative `_watch` only once the entry exists; until then the previous watch and
+        # its live heap entry stay valid. Set the debounce gate LAST so a torn first-arm leaves
+        # it open and the next activity event can re-arm rather than being suppressed. This is
+        # not atomicity — a process kill still loses all in-memory state — it just removes the
+        # one reachable ordering in which authority points at a non-existent heap entry.
         self._due.push(due, cart_id)
+        self._watch[cart_id] = due
+        self._armed_from[cart_id] = armed_from
 
     def _drop(self, cart_id: str) -> None:
         # Leave any heap entry as a tombstone; it'll be skipped (no longer in `_watch`).

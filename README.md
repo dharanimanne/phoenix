@@ -66,8 +66,9 @@ The key control-flow rules implemented in the dispatcher:
   fire_at, idempotency_key}`. Channel, content and experiment variant are resolved when
   the job fires, so creative/channel experiments change without rescheduling.
 * **Cancellation = a trigger-time state check.** The `SuppressionEngine` is the
-  authority on whether a job should still fire (purchase race, re-abandonment, opt-out,
-  caps). Proactively deleting future jobs on purchase is only an optimisation.
+  authority on whether a job should still fire (purchase race, re-abandonment,
+  caps); consent (a full opt-out clears all channel consent) is re-checked at dispatch.
+  Proactively deleting future jobs on purchase is only an optimisation.
 * **Reserve, publish, then mark FIRED** — never the reverse. The frequency slot is reserved
   atomically *before* the send (released if it fails), so a shared cap can't be raced; once
   the provider accepts, FIRED is terminal and post-send bookkeeping is best-effort, so an

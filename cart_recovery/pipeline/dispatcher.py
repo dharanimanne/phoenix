@@ -275,11 +275,16 @@ class NotificationDispatcher:
             result = self._channels[resolved.channel].send(
                 resolved.user.contact, resolved.message, idempotency_key=job.idempotency_key
             )
-        except BaseException:
+        except BaseException as exc:
             self._users.release_send(cart.user_id, now)  # never accepted — give the slot back
+            # Attribute the failure to its channel here, where the channel is in scope (the
+            # batch loop that classifies/re-raises no longer has it). Mirror run_due's split.
+            kind = "permanent" if isinstance(exc, PermanentDeliveryError) else "transient"
+            self._metrics.record_channel_failure(resolved.channel.value, kind)
             raise
         if not result.ok:
             self._users.release_send(cart.user_id, now)  # rejected — give the slot back
+            self._metrics.record_channel_failure(resolved.channel.value, "transient")
             self._handle_failure(job, now, result.error)
             if job.status is JobStatus.DEAD:
                 logger.error(
@@ -318,6 +323,7 @@ class NotificationDispatcher:
                 decision_point=f"trigger:{job.stage}",
             )
             self._metrics.record_fired()
+            self._metrics.record_channel_send(channel.value)  # per-channel denominator
             # Guardrail (cost) + health (dispatch lag) signals, captured at the fire point.
             self._metrics.record_cost(self._config.channel_send_cost.get(channel, Decimal("0")))
             self._metrics.record_lag((now - job.fire_at).total_seconds())

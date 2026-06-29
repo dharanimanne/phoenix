@@ -84,7 +84,7 @@ class User:
     It is deliberately NOT changed when a guest is promoted to a known account — instead
     ``kind`` flips to KNOWN and ``account_ref`` records the resolved account — so experiment
     bucketing AND consent/frequency state survive identity stitching. This is what closes
-    the gap where a promotion used to reset a shopper's caps and drop their opt-out.
+    the gap where a promotion used to reset a shopper's caps and revoke their consent.
     """
 
     user_id: str
@@ -92,8 +92,8 @@ class User:
     contact: ContactInfo
     account_ref: Optional[str] = None  # known-account id captured at promotion (audit)
     # Affirmative marketing consent, per channel. A contact *handle* is reachability, NOT
-    # permission — only a recorded grant here makes a channel sendable.
-    opted_out: bool = False
+    # permission — only a recorded grant here makes a channel sendable. Opting out of all
+    # marketing is expressed by clearing this set (there is no separate global flag).
     marketing_consent: set[Channel] = field(default_factory=set)
     # Cross-cart delivery history — keyed on the stable user, so a guest -> known promotion
     # can't reset it. ``daily_sends`` powers the per-day cap; ``send_log`` the rolling

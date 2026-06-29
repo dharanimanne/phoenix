@@ -58,8 +58,8 @@ abandonment checks and (b) fires due jobs. Tests and the demo drive everything v
 what fired. Never call `datetime.now()` directly — take the `Clock`.
 
 **The shopper is a first-class `User` aggregate**, not a per-cart identity. `User` (in
-`core.models`, written through `UserService` + `UserStore`) owns contact handles, marketing
-consent/opt-out, and **cross-cart delivery history** (frequency + fatigue), keyed on a stable
+`core.models`, written through `UserService` + `UserStore`) owns contact handles, per-channel
+marketing consent, and **cross-cart delivery history** (frequency + fatigue), keyed on a stable
 `user_id`. A `Cart` only references `user_id`. The key is pinned at creation and preserved
 across a guest→known promotion (`kind` flips, `account_ref` is recorded), so consent and
 frequency caps survive identity stitching instead of resetting.
@@ -84,7 +84,7 @@ consulting `SuppressionEngine`, `PersonalizationEngine`, `ExperimentRegistry`, a
 `NotificationChannel` are interfaces whose in-memory implementations are swapped for
 durable infrastructure in production without changing the logic. When adding behaviour,
 prefer extending these protocols over reaching around them. `CartService` writes cart
-state through the `CartStore` and `UserService` writes consent/opt-out/frequency/contact
+state through the `CartStore` and `UserService` writes consent/frequency/contact
 through the `UserStore`, so authoritative recovery state (not just jobs) survives a restart —
 `tests/test_durable_recovery.py` restarts the whole `Runtime` and fires a scheduled job.
 
@@ -97,8 +97,9 @@ These are the load-bearing rules of the dispatcher — do not break them:
   variant are resolved when the job *fires*, so creative/channel experiments change
   without rescheduling.
 - **Suppression is the authority; the reservation is the cap authority.** `SuppressionEngine`
-  decides whether a job should still fire (purchase race, re-abandonment, opt-out, frequency
-  caps) — its count reads are a pre-check. The hard frequency cap is `UserService.reserve_send`,
+  decides whether a job should still fire (purchase race, re-abandonment, frequency
+  caps) — its count reads are a pre-check. Consent (including a full opt-out, i.e. an empty
+  consent set) is enforced separately at dispatch by the eligibility / channel-pick re-check. The hard frequency cap is `UserService.reserve_send`,
   called in the dispatcher *before* publish (atomic re-check + increment), with `release_send`
   on a failed publish. Proactively deleting future jobs on purchase (`cancel_pending_for_cart`)
   is only an optimisation — correctness must not depend on it.
@@ -116,14 +117,15 @@ These are the load-bearing rules of the dispatcher — do not break them:
 - **Re-abandonment** is tracked with a `cycle` counter; stale-cycle jobs are suppressed.
   Idempotency keys have the shape `"{cart}:{cycle}:{stage}"`. Scheduling is idempotent on
   that key (the store dedups), so a replayed `CartAbandonedEvent` creates no duplicate jobs.
-- **Eligibility before randomisation.** `EligibilityEngine` (consent + opt-out +
+- **Eligibility before randomisation.** `EligibilityEngine` (consent +
   reachability + jurisdiction) gates a cart *before* the scheduler assigns it an arm or
   counts it in the eligible-abandoned denominator. A contact handle is reachability, not
-  consent — only a `User` marketing-consent grant makes a channel sendable. Consent is
+  consent — only a `User` marketing-consent grant makes a channel sendable, and clearing all
+  consent (`UserService.opt_out`) is how a shopper opts out of everything. Consent is
   re-checked at dispatch.
-- **User-keyed guardrails.** Consent, opt-out, and the per-day/rolling-window frequency
+- **User-keyed guardrails.** Per-channel consent and the per-day/rolling-window frequency
   caps are properties of the stable `User` (looked up by `cart.user_id`), never the mutable
-  identity ref — so a guest→known promotion can't reset a cap or drop an opt-out. The
+  identity ref — so a guest→known promotion can't reset a cap or restore revoked consent. The
   `DiversionUnit.IDENTITY` enum is unchanged; it's the experiment-bucketing concept (it now
   resolves to `cart.user_id`).
 - **Stable experiment subject.** IDENTITY experiments divert on `cart.user_id`, pinned
